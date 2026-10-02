@@ -18,7 +18,7 @@ Moody는 사용자의 실시간 표정을 컴퓨터 비전(MobileNetV3 + ONNX Ru
 
 ## 🛠 기술 스택
 
-| 구문 | 기술 스택 |
+| 구분 | 기술 스택 |
 |---|---|
 | **Frontend Framework** | Next.js 14 (App Router), React 18, TypeScript |
 | **Styling** | Tailwind CSS, Framer Motion, Lucide Icons |
@@ -31,7 +31,7 @@ Moody는 사용자의 실시간 표정을 컴퓨터 비전(MobileNetV3 + ONNX Ru
 ## 📂 프로젝트 구조
 
 ```text
-D:\mood
+Moody
 ├── public/
 │   └── model/              # ONNX 모델 파일 및 WASM 추론 엔진
 ├── src/
@@ -75,6 +75,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
 NEXT_PUBLIC_KAKAO_CLIENT_ID=your_kakao_client_id
 NEXT_PUBLIC_NAVER_CLIENT_ID=your_naver_client_id
 ADMIN_PIN=your_admin_pin
+LLM_API_KEY=your_llm_api_key
 ```
 
 ### 3. 개발 서버 실행
