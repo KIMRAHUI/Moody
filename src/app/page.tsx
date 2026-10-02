@@ -711,7 +711,7 @@ export default function HomePage() {
               </nav>
             )}
 
-            {/* User Auth / Login / Logout Button (Far Right) */}
+            {/* User Auth / Logout Button (Far Right) */}
             <div className="z-10 flex items-center shrink-0 ml-auto sm:ml-0 my-auto min-w-[24px]">
               {currentUser ? (
                   <div className="flex items-center gap-1 sm:gap-2.5">
@@ -734,15 +734,7 @@ export default function HomePage() {
                       <span className="hidden sm:inline">로그아웃</span>
                     </button>
                   </div>
-              ) : (
-                  <button
-                      onClick={() => setIsAuthModalOpen(true)}
-                      className="flex items-center gap-1 text-xs font-bold bg-white text-black hover:bg-white/90 px-3.5 py-1.5 rounded-full shadow-md transition-all active:scale-95 cursor-pointer"
-                      title="로그인"
-                  >
-                    <span>로그인</span>
-                  </button>
-              )}
+              ) : null}
             </div>
           </div>
         </header>
