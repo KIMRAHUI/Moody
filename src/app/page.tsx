@@ -645,14 +645,14 @@ export default function HomePage() {
         />
 
         {/* Header: 뽀얀 아이폰 액상 유리 느낌 (Unified White Liquid Glass) */}
-        <header className="sticky top-0 z-40 bg-white/15 backdrop-blur-2xl border-b border-white/20 px-2.5 sm:px-6 py-3 sm:py-4 flex items-center">
+        <header className="sticky top-0 z-40 bg-white/15 backdrop-blur-2xl border-b border-white/20 px-3.5 sm:px-6 py-2.5 sm:py-4 flex items-center min-h-[52px]">
           <div className="w-full relative flex items-center justify-between my-auto">
 
-            {/* Brand Logo (Far Left, Hidden on Mobile, Shown on SM+) */}
-            <div className="hidden sm:flex items-center cursor-pointer z-10 select-none my-auto" onClick={() => setActiveTab('home')}>
-            <span className="font-black text-sm sm:text-lg tracking-tight text-white uppercase drop-shadow whitespace-nowrap">
-              Moody
-            </span>
+            {/* Brand Logo (Far Left, Always Visible on Mobile & Desktop) */}
+            <div className="flex items-center cursor-pointer z-10 select-none my-auto" onClick={() => setActiveTab('home')}>
+              <span className="font-black text-base sm:text-lg tracking-tight text-white uppercase drop-shadow whitespace-nowrap">
+                Moody
+              </span>
             </div>
 
             {/* Navigation Tabs (Frosted Glass Pill Tabs - 로그인 유저 전용) */}
@@ -711,7 +711,7 @@ export default function HomePage() {
               </nav>
             )}
 
-            {/* User Auth / Logout Button (Far Right) */}
+            {/* User Auth / Login / Logout Button (Far Right) */}
             <div className="z-10 flex items-center shrink-0 ml-auto sm:ml-0 my-auto min-w-[24px]">
               {currentUser ? (
                   <div className="flex items-center gap-1 sm:gap-2.5">
@@ -734,7 +734,15 @@ export default function HomePage() {
                       <span className="hidden sm:inline">로그아웃</span>
                     </button>
                   </div>
-              ) : null}
+              ) : (
+                  <button
+                      onClick={() => setIsAuthModalOpen(true)}
+                      className="flex items-center gap-1 text-xs font-bold bg-white text-black hover:bg-white/90 px-3.5 py-1.5 rounded-full shadow-md transition-all active:scale-95 cursor-pointer"
+                      title="로그인"
+                  >
+                    <span>로그인</span>
+                  </button>
+              )}
             </div>
           </div>
         </header>
