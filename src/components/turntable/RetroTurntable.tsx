@@ -236,13 +236,13 @@ export const RetroTurntable = forwardRef<RetroTurntableHandle, RetroTurntablePro
       });
 
       const DYNAMIC_EMOTION_POOLS: Record<EmotionLabel, string[]> = {
-        happy: ['NewJeans', 'AKMU', '아이유', '에스파', 'IVE', 'LE SSERAFIM', '뮤지컬 영웅', '디즈니 알라딘 OST'],
-        sad: ['성시경', '폴킴', '박효신', '태연', 'DAY6', '지킬앤하이드', '레미제라블 OST'],
-        angry: ['윤도현', '국카스텐', '자우림', 'SEVENTEEN', 'BLACKPINK', '위키드 뮤지컬', '데스노트 뮤지컬'],
-        neutral: ['잔나비', '데이식스', '이무진', '검정치마', 'Zion.T', '뮤지컬 빨래', '어쩌면 해피엔딩'],
-        surprise: ['NMIXX', 'LE SSERAFIM', 'RIIZE', '위키드 Popular', '킹키부츠 뮤지컬'],
-        fear: ['영화 OST', '어쿠스틱', '오페라의 유령', '지킬앤하이드'],
-        disgust: ['인디 멜로우', '어쿠스틱', '뮤지컬 렌트', '헤드윅'],
+        happy: ['NewJeans', 'AKMU', '아이유', '에스파', 'IVE', 'LE SSERAFIM', 'TWICE', 'SEVENTEEN'],
+        sad: ['성시경', '폴킴', '박효신', '태연', 'DAY6', '이창섭', '임창정', '김광석'],
+        angry: ['윤도현', '국카스텐', '자우림', 'SEVENTEEN', 'BLACKPINK', 'DAY6', 'FTISLAND'],
+        neutral: ['잔나비', '데이식스', '이무진', '검정치마', 'Zion.T', '10cm', '어쿠스틱 콜라보'],
+        surprise: ['NMIXX', 'LE SSERAFIM', 'RIIZE', '에스파', 'STAYC', 'NewJeans'],
+        fear: ['클래식', '조수미', '김광석', '영화 OST'],
+        disgust: ['잔나비', '검정치마', '10cm', '어쿠스틱 콜라보'],
       };
 
       const basePool = DYNAMIC_EMOTION_POOLS[emotion] || DYNAMIC_EMOTION_POOLS.neutral;
@@ -252,24 +252,30 @@ export const RetroTurntable = forwardRef<RetroTurntableHandle, RetroTurntablePro
       if (isMusicalUser) {
         const musicalPool = ['뮤지컬 영웅', '지킬앤하이드', '디즈니 OST', '위키드 뮤지컬', '오페라의 유령', '뮤지컬 빨래', '킹키부츠'];
         const shuffledMusical = [...musicalPool].sort(() => Math.random() - 0.5);
-        selectedQueries = [shuffledMusical[0], shuffledPool[0], shuffledPool[1], shuffledPool[2]];
+        selectedQueries = [shuffledMusical[0], ...shuffledPool.slice(0, 5)];
       } else {
         const firstUserKw = userKeywords[0];
-        if (firstUserKw) {
-          selectedQueries = [firstUserKw, ...shuffledPool.slice(0, 4)];
+        if (firstUserKw && !firstUserKw.includes('어쿠스틱') && !firstUserKw.includes('발라드')) {
+          selectedQueries = [firstUserKw, ...shuffledPool.slice(0, 5)];
         } else {
-          selectedQueries = shuffledPool.slice(0, 5);
+          selectedQueries = shuffledPool.slice(0, 6);
         }
       }
 
-      // 각 가수/키워드당 2곡씩만 가져와서 여러 아티스트의 음악이 다양하게 혼합되도록 함
+      // 각 아티스트/키워드당 2곡씩 검색 후, 동일 아티스트의 곡은 최대 1곡까지만 허용하여 100% 다른 가수들로 구성
       const trackPromises = selectedQueries.map((q) => itunesMusicAdapter.searchTracksByQuery(q, 2));
       const trackResults = await Promise.all(trackPromises);
 
+      const artistCountMap = new Map<string, number>();
       const mergedMap = new Map<string, Track>();
+
       trackResults.flat().forEach((tr) => {
-        if (tr && tr.id && !mergedMap.has(tr.id)) {
-          mergedMap.set(tr.id, tr);
+        if (tr && tr.id && tr.artist) {
+          const count = artistCountMap.get(tr.artist) || 0;
+          if (count < 1 && !mergedMap.has(tr.id)) {
+            artistCountMap.set(tr.artist, count + 1);
+            mergedMap.set(tr.id, tr);
+          }
         }
       });
 
