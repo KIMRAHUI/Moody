@@ -14,7 +14,7 @@ import Modal from '@/components/common/Modal';
 import { DraggableSearchModal } from '@/components/search/DraggableSearchModal';
 import { SaveToLibraryModal } from '@/components/library/SaveToLibraryModal';
 import { Users, LogOut, Compass, Folder, Home, ArrowRight, Play, Pause, X, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Music, Disc, Search, Shuffle, Repeat, Repeat1, Link as LinkIcon, UserPlus, SkipForward, Sparkles } from 'lucide-react';
-import { signOutUser, createLocalSession, getLocalSession, getProviderSession } from '@/lib/auth/providers';
+import { signOutUser, createLocalSession, getLocalSession } from '@/lib/auth/providers';
 import { supabase } from '@/lib/supabase/client';
 import { fetchUserProfileById, fetchLatestProfileByProvider, fetchUserSavedPlaylists, getOrCreateGroupInviteCode, joinGroupByInviteCode } from '@/lib/supabase/services';
 import { itunesMusicAdapter, DEFAULT_COVER_FALLBACK } from '@/lib/music/itunesAdapter';
@@ -408,51 +408,46 @@ export default function HomePage() {
       const params = new URLSearchParams(window.location.search);
       const provider = params.get('login_provider');
       const paramProfileId = params.get('profile_id');
+      const loginFailed = params.get('login_error') === '1';
       if (provider === 'naver' || provider === 'kakao') {
         setIsAuthResolving(true);
         window.history.replaceState({}, document.title, window.location.pathname);
         authInitPromises.push((async () => {
           let existingProfile = null;
 
-          // 1. 모바일 크로스 오리진 쿠키 차단 대비: URL 파라미터 또는 보안 쿠키에서 profile_id 읽기
+          // 1. 서버 콜백이 넘겨준 profile_id 읽기 (URL 파라미터 우선, 없으면 전달용 쿠키)
           const cookieMatch = document.cookie.match(/(?:^|; )mood_oauth_profile_id=([^;]*)/);
           const cookieProfileId = cookieMatch ? decodeURIComponent(cookieMatch[1]) : null;
-          const targetProfileId = paramProfileId || cookieProfileId;
+          // 전달용 쿠키는 한 번 읽으면 바로 지운다. 남겨 두면 다음에 다른 제공자로
+          // 로그인할 때 이전 계정의 ID가 그대로 쓰여 계정이 섞인다.
+          document.cookie = 'mood_oauth_profile_id=; Max-Age=0; path=/';
+
+          const targetProfileId = loginFailed ? null : (paramProfileId || cookieProfileId);
 
           if (targetProfileId) {
-            existingProfile = await fetchUserProfileById(targetProfileId);
-          }
-
-          // 2. 쿠키/파라미터가 없거나 실패 시 동일 제공자의 로컬 세션 ID로 복원 시도
-          if (!existingProfile) {
-            const localUser = getLocalSession() || getProviderSession(provider);
-            if (localUser?.id && localUser?.auth_provider === provider) {
-              existingProfile = await fetchUserProfileById(localUser.id);
+            const fetchedProfile = await fetchUserProfileById(targetProfileId);
+            // 2. 지금 로그인한 제공자의 프로필일 때만 인정한다.
+            //    (카카오로 로그인했는데 네이버 프로필이 붙는 일을 막는다)
+            if (fetchedProfile && fetchedProfile.auth_provider === provider) {
+              existingProfile = fetchedProfile;
             }
           }
 
           // 3. 프로필 복원 및 닉네임 설정 여부 판단
-          if (existingProfile && existingProfile.nickname && !existingProfile.nickname.startsWith(provider === 'naver' ? '네이버' : '카카오')) {
+          if (existingProfile) {
+            const isPlaceholderNickname =
+              !existingProfile.nickname ||
+              existingProfile.nickname.startsWith(provider === 'naver' ? '네이버' : '카카오');
             createLocalSession(existingProfile);
             setCurrentUser(existingProfile);
-            checkUserNeedsNickname(existingProfile, false);
-          } else if (existingProfile) {
-            createLocalSession(existingProfile);
-            setCurrentUser(existingProfile);
-            checkUserNeedsNickname(existingProfile, true);
+            checkUserNeedsNickname(existingProfile, isPlaceholderNickname);
           } else {
-            const randomSuffix = Math.random().toString(36).substring(2, 6);
-            const defaultNick = provider === 'naver' ? `네이버 리스너_${randomSuffix}` : `카카오 리스너_${randomSuffix}`;
-            const defaultSeed = crypto.randomUUID().substring(0, 8);
-            const oauthUser = {
-              id: crypto.randomUUID(),
-              nickname: defaultNick,
-              avatar_url: `https://api.dicebear.com/7.x/bottts/svg?seed=${defaultSeed}`,
-              auth_provider: provider,
-            };
-            createLocalSession(oauthUser);
-            setCurrentUser(oauthUser);
-            checkUserNeedsNickname(oauthUser, true);
+            // 서버가 계정을 확인하지 못한 경우: 임의의 프로필을 만들거나 이전 계정을
+            // 되살리지 않고, 실패를 알린 뒤 로그인 전 화면에 머문다.
+            setGlobalNoticeModal({
+              title: '로그인 실패',
+              description: `${provider === 'naver' ? '네이버' : '카카오'} 계정 확인에 실패했습니다. 잠시 후 다시 시도해 주세요.`,
+            });
           }
         })());
       } else {

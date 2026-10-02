@@ -164,6 +164,10 @@ export async function signOutUser() {
   if (typeof window !== 'undefined') {
     sessionStorage.removeItem('mood_user_session');
     localStorage.removeItem('mood_user_session');
+    localStorage.removeItem('mood_provider_session_kakao');
+    localStorage.removeItem('mood_provider_session_naver');
+    // 로그인 전달용 쿠키도 함께 지운다 (다음 로그인에 이전 계정이 섞이지 않도록)
+    document.cookie = 'mood_oauth_profile_id=; Max-Age=0; path=/';
   }
   if (error) console.error('Sign out error:', error.message);
 }

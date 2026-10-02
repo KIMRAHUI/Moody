@@ -54,8 +54,8 @@ export async function GET(request: NextRequest) {
       }
 
       if (naverUserId) {
-        // 3-1. Supabase DB에서 provider_user_id로 기존 프로필 1차 조회
-        let { data: existingProfile, error: selectError } = await supabase
+        // 3. Supabase DB에서 provider_user_id로 기존 프로필 조회
+        const { data: existingProfile, error: selectError } = await supabase
           .from('mood_profiles')
           .select('*')
           .eq('auth_provider', 'naver')
@@ -64,33 +64,6 @@ export async function GET(request: NextRequest) {
 
         if (selectError) {
           console.error('[naver-callback] profile select failed', selectError.code, selectError.message);
-        }
-
-        // 3-2. provider_user_id가 아직 NULL로 비어있는 기존 프로필(예: memil)이 있다면 바인딩 갱신
-        if (!existingProfile) {
-          const { data: legacyProfile } = await supabase
-            .from('mood_profiles')
-            .select('*')
-            .eq('auth_provider', 'naver')
-            .is('provider_user_id', null)
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
-
-          if (legacyProfile) {
-            const { data: updatedProfile, error: updateError } = await supabase
-              .from('mood_profiles')
-              .update({ provider_user_id: String(naverUserId) })
-              .eq('id', legacyProfile.id)
-              .select()
-              .single();
-
-            if (updateError) {
-              console.error('[naver-callback] legacy profile binding failed', updateError.message);
-            } else if (updatedProfile) {
-              existingProfile = updatedProfile;
-            }
-          }
         }
 
         let targetId = existingProfile?.id;
@@ -117,31 +90,37 @@ export async function GET(request: NextRequest) {
             .select()
             .single();
 
-          if (insertError) {
-            console.error('[naver-callback] profile insert failed', insertError.code, insertError.message);
+          if (insertError || !newProfile) {
+            console.error('[naver-callback] profile insert failed', insertError?.code, insertError?.message);
           }
 
-          targetId = newProfile?.id || newId;
+          // 저장에 실패하면 존재하지 않는 ID를 넘기지 않는다.
+          targetId = newProfile?.id;
         }
 
-        // 모바일 브라우저 쿠키 차단 방지: URL 파라미터 + 보안 쿠키 동시 전달
-        const redirectUrl = new URL(`/?login_provider=naver&profile_id=${targetId}`, request.url);
-        const response = NextResponse.redirect(redirectUrl);
-        response.cookies.set('mood_oauth_profile_id', targetId, {
-          httpOnly: false,
-          secure: process.env.NODE_ENV === 'production',
-          sameSite: 'lax',
-          path: '/',
-          maxAge: 60 * 60 * 24 * 30,
-        });
+        if (targetId) {
+          // 로그인 직후 한 번만 쓰는 전달용 값: URL 파라미터 + 수명 5분짜리 쿠키
+          const redirectUrl = new URL(`/?login_provider=naver&profile_id=${targetId}`, request.url);
+          const response = NextResponse.redirect(redirectUrl);
+          response.cookies.set('mood_oauth_profile_id', targetId, {
+            httpOnly: false,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'lax',
+            path: '/',
+            maxAge: 60 * 5,
+          });
 
-        return response;
+          return response;
+        }
       }
     }
   } catch (err) {
     console.error('Naver OAuth callback error:', err);
   }
 
-  // 폴백 리다이렉트
-  return NextResponse.redirect(new URL('/?login_provider=naver', request.url));
+  // 계정을 확인하지 못한 경우: 이전 로그인의 쿠키가 남아 다른 계정으로 들어가지 않도록
+  // 쿠키를 지우고, 클라이언트에 실패를 알린다.
+  const failure = NextResponse.redirect(new URL('/?login_provider=naver&login_error=1', request.url));
+  failure.cookies.delete('mood_oauth_profile_id');
+  return failure;
 }

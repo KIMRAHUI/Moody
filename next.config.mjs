@@ -4,11 +4,13 @@ const nextConfig = {
   async headers() {
     return [
       {
-        source: '/:path*',
+        // 모델과 WASM(합계 약 34MB)은 자주 바뀌지 않으므로 브라우저에 하루 동안 캐시한다.
+        // 모든 경로에 no-store를 걸면 모바일에서 카메라를 켤 때마다 전부 다시 받게 된다.
+        source: '/model/:path*',
         headers: [
           {
             key: 'Cache-Control',
-            value: 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
+            value: 'public, max-age=86400, stale-while-revalidate=604800',
           },
         ],
       },
