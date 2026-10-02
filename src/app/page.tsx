@@ -14,7 +14,7 @@ import Modal from '@/components/common/Modal';
 import { DraggableSearchModal } from '@/components/search/DraggableSearchModal';
 import { SaveToLibraryModal } from '@/components/library/SaveToLibraryModal';
 import { Users, LogOut, Compass, Folder, Home, ArrowRight, Play, Pause, X, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Music, Disc, Search, Shuffle, Repeat, Repeat1, Link as LinkIcon, UserPlus, SkipForward, Sparkles } from 'lucide-react';
-import { signOutUser, createLocalSession, getLocalSession } from '@/lib/auth/providers';
+import { signOutUser, createLocalSession, getLocalSession, getProviderSession } from '@/lib/auth/providers';
 import { supabase } from '@/lib/supabase/client';
 import { fetchUserProfileById, fetchLatestProfileByProvider, fetchUserSavedPlaylists, getOrCreateGroupInviteCode, joinGroupByInviteCode } from '@/lib/supabase/services';
 import { itunesMusicAdapter, DEFAULT_COVER_FALLBACK } from '@/lib/music/itunesAdapter';
@@ -411,7 +411,7 @@ export default function HomePage() {
         setIsAuthResolving(true);
         window.history.replaceState({}, document.title, window.location.pathname);
         authInitPromises.push((async () => {
-          const localUser = getLocalSession();
+          const localUser = getLocalSession() || getProviderSession(provider);
           let existingProfile = null;
           if (localUser?.id) {
             existingProfile = await fetchUserProfileById(localUser.id);

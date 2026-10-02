@@ -107,6 +107,9 @@ export function createLocalSession(profile: { id: string; nickname: string; avat
   if (typeof window !== 'undefined') {
     sessionStorage.setItem('mood_user_session', JSON.stringify(profile));
     localStorage.setItem('mood_user_session', JSON.stringify(profile));
+    if (profile.auth_provider) {
+      localStorage.setItem(`mood_provider_session_${profile.auth_provider}`, JSON.stringify(profile));
+    }
   }
   return profile;
 }
@@ -114,6 +117,20 @@ export function createLocalSession(profile: { id: string; nickname: string; avat
 export function getLocalSession() {
   if (typeof window !== 'undefined') {
     const raw = sessionStorage.getItem('mood_user_session') || localStorage.getItem('mood_user_session');
+    if (raw) {
+      try {
+        return JSON.parse(raw);
+      } catch (e) {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+export function getProviderSession(provider: string) {
+  if (typeof window !== 'undefined') {
+    const raw = localStorage.getItem(`mood_provider_session_${provider}`);
     if (raw) {
       try {
         return JSON.parse(raw);
