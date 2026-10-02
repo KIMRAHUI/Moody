@@ -246,24 +246,24 @@ export const RetroTurntable = forwardRef<RetroTurntableHandle, RetroTurntablePro
       };
 
       const basePool = DYNAMIC_EMOTION_POOLS[emotion] || DYNAMIC_EMOTION_POOLS.neutral;
+      const shuffledPool = [...basePool].sort(() => Math.random() - 0.5);
       let selectedQueries: string[] = [];
 
       if (isMusicalUser) {
         const musicalPool = ['뮤지컬 영웅', '지킬앤하이드', '디즈니 OST', '위키드 뮤지컬', '오페라의 유령', '뮤지컬 빨래', '킹키부츠'];
-        selectedQueries = [
-          musicalPool[Math.floor(Math.random() * musicalPool.length)],
-          basePool[Math.floor(Math.random() * basePool.length)],
-        ];
+        const shuffledMusical = [...musicalPool].sort(() => Math.random() - 0.5);
+        selectedQueries = [shuffledMusical[0], shuffledPool[0], shuffledPool[1], shuffledPool[2]];
       } else {
-        // 유저 선호 첫 번째 키워드가 있으면 그것과 무드 랜덤 키워드 혼합
         const firstUserKw = userKeywords[0];
-        const randomPoolKw1 = basePool[Math.floor(Math.random() * basePool.length)];
-        const randomPoolKw2 = basePool[Math.floor(Math.random() * basePool.length)];
-        selectedQueries = firstUserKw ? [firstUserKw, randomPoolKw1] : [randomPoolKw1, randomPoolKw2];
+        if (firstUserKw) {
+          selectedQueries = [firstUserKw, ...shuffledPool.slice(0, 4)];
+        } else {
+          selectedQueries = shuffledPool.slice(0, 5);
+        }
       }
 
-      // 2개의 무드 키워드로 동시 검색하여 다양성 극대화
-      const trackPromises = selectedQueries.map((q) => itunesMusicAdapter.searchTracksByQuery(q, 6));
+      // 각 가수/키워드당 2곡씩만 가져와서 여러 아티스트의 음악이 다양하게 혼합되도록 함
+      const trackPromises = selectedQueries.map((q) => itunesMusicAdapter.searchTracksByQuery(q, 2));
       const trackResults = await Promise.all(trackPromises);
 
       const mergedMap = new Map<string, Track>();
