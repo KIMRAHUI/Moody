@@ -660,8 +660,8 @@ export default function HomePage() {
         <header className="sticky top-0 z-40 bg-white/15 backdrop-blur-2xl border-b border-white/20 px-3.5 sm:px-6 py-2.5 sm:py-4 flex items-center min-h-[52px]">
           <div className="w-full relative flex items-center justify-between my-auto">
 
-            {/* Brand Logo (Far Left, Always Visible on Mobile & Desktop) */}
-            <div className="flex items-center cursor-pointer z-10 select-none my-auto" onClick={() => setActiveTab('home')}>
+            {/* Brand Logo (Far Left - 로그인 시 모바일에서는 공간 확보를 위해 숨김) */}
+            <div className={`items-center cursor-pointer z-10 select-none my-auto ${currentUser ? 'hidden sm:flex' : 'flex'}`} onClick={() => setActiveTab('home')}>
               <span className="font-black text-base sm:text-lg tracking-tight text-white uppercase drop-shadow whitespace-nowrap">
                 Moody
               </span>
@@ -669,7 +669,7 @@ export default function HomePage() {
 
             {/* Navigation Tabs (Frosted Glass Pill Tabs - 로그인 유저 전용) */}
             {currentUser && (
-              <nav className="flex-1 sm:flex-initial relative sm:absolute sm:top-1/2 sm:-translate-y-1/2 sm:left-1/2 sm:-translate-x-1/2 z-10 flex items-center justify-start sm:justify-center gap-1 sm:gap-1.5 bg-white/15 p-1 sm:p-1.5 rounded-full border border-white/30 max-w-[calc(100vw-110px)] sm:max-w-none overflow-x-auto whitespace-nowrap select-none my-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <nav className="flex-1 sm:flex-initial relative sm:absolute sm:top-1/2 sm:-translate-y-1/2 sm:left-1/2 sm:-translate-x-1/2 z-10 flex items-center justify-start sm:justify-center gap-1 sm:gap-1.5 bg-white/15 p-1 sm:p-1.5 rounded-full border border-white/30 max-w-[calc(100vw-65px)] sm:max-w-none overflow-x-auto whitespace-nowrap select-none my-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 <button
                     onClick={() => setActiveTab('home')}
                     className={`px-2 sm:px-4 py-1 sm:py-2 rounded-full text-[10px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition-colors duration-300 shrink-0 ${
