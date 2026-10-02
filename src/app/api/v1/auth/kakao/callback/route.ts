@@ -57,12 +57,10 @@ export async function GET(request: NextRequest) {
         let targetId = existingProfile?.id;
 
         if (!targetId) {
-          // 신규 유저 생성: 닉네임 DB UNIQUE 제약 충돌 방지를 위해 난수 태그 부착
+          // 신규 유저 생성
           const newId = crypto.randomUUID();
           const randomSuffix = Math.random().toString(36).substring(2, 6);
           const defaultNick = `카카오 리스너_${randomSuffix}`;
-
-          // 보안: avatar seed에도 회원번호 대신 무작위 난수 사용
           const avatarSeed = crypto.randomUUID().substring(0, 8);
 
           const { data: newProfile } = await supabase
@@ -83,14 +81,15 @@ export async function GET(request: NextRequest) {
           targetId = newProfile?.id || newId;
         }
 
-        // 보안: URL query parameter로 profile_id를 전달하지 않고, Secure Cookie에 담아 전달
-        const response = NextResponse.redirect(new URL('/?login_provider=kakao', request.url));
+        // 모바일 브라우저 쿠키 차단 방지: URL 파라미터 + 보안 쿠키 동시 전달
+        const redirectUrl = new URL(`/?login_provider=kakao&profile_id=${targetId}`, request.url);
+        const response = NextResponse.redirect(redirectUrl);
         response.cookies.set('mood_oauth_profile_id', targetId, {
           httpOnly: false,
           secure: process.env.NODE_ENV === 'production',
           sameSite: 'lax',
           path: '/',
-          maxAge: 60 * 60 * 24 * 30, // 30일
+          maxAge: 60 * 60 * 24 * 30,
         });
 
         return response;

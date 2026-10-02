@@ -407,21 +407,23 @@ export default function HomePage() {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const provider = params.get('login_provider');
+      const paramProfileId = params.get('profile_id');
       if (provider === 'naver' || provider === 'kakao') {
         setIsAuthResolving(true);
         window.history.replaceState({}, document.title, window.location.pathname);
         authInitPromises.push((async () => {
           let existingProfile = null;
 
-          // 1. 보안: 서버 Callback 쿠키(mood_oauth_profile_id)에서 profile_id 읽기
+          // 1. 모바일 크로스 오리진 쿠키 차단 대비: URL 파라미터 또는 보안 쿠키에서 profile_id 읽기
           const cookieMatch = document.cookie.match(/(?:^|; )mood_oauth_profile_id=([^;]*)/);
           const cookieProfileId = cookieMatch ? decodeURIComponent(cookieMatch[1]) : null;
+          const targetProfileId = paramProfileId || cookieProfileId;
 
-          if (cookieProfileId) {
-            existingProfile = await fetchUserProfileById(cookieProfileId);
+          if (targetProfileId) {
+            existingProfile = await fetchUserProfileById(targetProfileId);
           }
 
-          // 2. 쿠키가 없거나 DB 실패 시 동일 제공자의 로컬 세션 ID로 복원 시도
+          // 2. 쿠키/파라미터가 없거나 실패 시 동일 제공자의 로컬 세션 ID로 복원 시도
           if (!existingProfile) {
             const localUser = getLocalSession() || getProviderSession(provider);
             if (localUser?.id && localUser?.auth_provider === provider) {
