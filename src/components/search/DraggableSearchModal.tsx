@@ -48,12 +48,9 @@ export const DraggableSearchModal: React.FC<DraggableSearchModalProps> = ({
       if (topChartTracks.length > 0) return;
       setIsLoadingTopChart(true);
       try {
-        const chart = await itunesMusicAdapter.searchTracksByQuery('K-Pop 인기차트', 10);
+        const chart = await itunesMusicAdapter.getTopChartTracks(10);
         if (chart && chart.length > 0) {
           setTopChartTracks(chart);
-        } else {
-          const fallbackChart = await itunesMusicAdapter.searchTracksByQuery('NewJeans', 10);
-          setTopChartTracks(fallbackChart);
         }
       } catch (err) {
         console.error('Top chart load error:', err);

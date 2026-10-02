@@ -1,23 +1,69 @@
 import { EmotionLabel, MusicAdapter, Track } from './types';
 
 const EMOTION_KEYWORD_MAP: Record<EmotionLabel, string[]> = {
-  happy: ['NewJeans', 'AKMU', '아이유', '에스파', '신나는 K-Pop'],
-  sad: ['성시경', '폴킴', '박효신', '김광석', '감성 발라드'],
-  angry: ['윤도현', '국카스텐', '자우림', 'K-Rock'],
-  neutral: ['잔나비', '데이식스', '이무진', '검정치마', '어쿠스틱'],
-  surprise: ['LE SSERAFIM', 'NMIXX', 'K-Pop Dance'],
-  fear: ['영화 OST', '어쿠스틱'],
-  disgust: ['인디 멜로우', '어쿠스틱'],
+  happy: ['NewJeans', 'AKMU', '아이유', '에스파', 'TWICE', 'SEVENTEEN', 'DAY6', '신나는 K-Pop'],
+  sad: ['성시경', '폴킴', '박효신', '김광석', '태연', '이창섭', '임창정', '감성 발라드'],
+  angry: ['윤도현', '국카스텐', '자우림', 'DAY6', 'FTISLAND', 'K-Rock'],
+  neutral: ['잔나비', '데이식스', '이무진', '검정치마', '10cm', '어쿠스틱'],
+  surprise: ['LE SSERAFIM', 'NMIXX', 'STAYC', '에스파', 'K-Pop Dance'],
+  fear: ['클래식', '어쿠스틱', '영화 OST'],
+  disgust: ['인디 멜로우', '어쿠스틱', '잔나비'],
 };
 
 export const DEFAULT_COVER_FALLBACK =
   'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400"><rect width="400" height="400" fill="%23111111"/><circle cx="200" cy="200" r="160" fill="%231c1c1e" stroke="%23333333" stroke-width="4"/><circle cx="200" cy="200" r="130" fill="none" stroke="%232c2c2e" stroke-width="2"/><circle cx="200" cy="200" r="100" fill="none" stroke="%232c2c2e" stroke-width="2"/><circle cx="200" cy="200" r="70" fill="none" stroke="%232c2c2e" stroke-width="2"/><circle cx="200" cy="200" r="45" fill="%23222222"/><circle cx="200" cy="200" r="15" fill="%23111111"/><path d="M200 40 A160 160 0 0 1 360 200" fill="none" stroke="%23ffffff" stroke-opacity="0.12" stroke-width="14"/></svg>';
 
 export class ITunesMusicAdapter implements MusicAdapter {
+  /**
+   * 감정별 다채로운 아티스트 조합 추천 플레이리스트 생성
+   * - 특정 단일 가수가 쏠리지 않고, 여러 아티스트의 인기곡을 고루 믹스함
+   */
   async searchTracksByEmotion(emotion: EmotionLabel, limit: number = 6): Promise<Track[]> {
     const keywords = EMOTION_KEYWORD_MAP[emotion] || EMOTION_KEYWORD_MAP.neutral;
-    const randomKeyword = keywords[Math.floor(Math.random() * keywords.length)];
-    return this.searchTracksByQuery(randomKeyword, limit);
+    const shuffledKeywords = [...keywords].sort(() => Math.random() - 0.5);
+    const results: Track[] = [];
+    const seenIds = new Set<string>();
+
+    const trackPromises = shuffledKeywords.slice(0, 4).map((kw) => this.searchTracksByQuery(kw, 3));
+    const trackBatches = await Promise.all(trackPromises);
+
+    for (const batch of trackBatches) {
+      for (const track of batch) {
+        if (!seenIds.has(track.id) && !seenIds.has(track.title)) {
+          seenIds.add(track.id);
+          seenIds.add(track.title);
+          results.push(track);
+        }
+      }
+    }
+
+    const mixed = results.sort(() => Math.random() - 0.5);
+    return mixed.slice(0, limit);
+  }
+
+  /**
+   * 실시간 음원 랭킹 차트 (인기 K-Pop 아티스트 차트곡 조합)
+   */
+  async getTopChartTracks(limit: number = 10): Promise<Track[]> {
+    const popularArtists = ['NewJeans', '에스파', 'DAY6', '아이유', 'SEVENTEEN', 'QWER', 'TWICE', 'LE SSERAFIM', 'AKMU'];
+    const shuffled = [...popularArtists].sort(() => Math.random() - 0.5);
+    const results: Track[] = [];
+    const seenIds = new Set<string>();
+
+    const promises = shuffled.slice(0, 5).map((art) => this.searchTracksByQuery(art, 3));
+    const batches = await Promise.all(promises);
+
+    for (const batch of batches) {
+      for (const track of batch) {
+        if (!seenIds.has(track.id) && !seenIds.has(track.title)) {
+          seenIds.add(track.id);
+          seenIds.add(track.title);
+          results.push(track);
+        }
+      }
+    }
+
+    return results.slice(0, limit);
   }
 
   async searchTracksByQuery(query: string, limit: number = 10): Promise<Track[]> {
