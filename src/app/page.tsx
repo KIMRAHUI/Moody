@@ -416,9 +416,6 @@ export default function HomePage() {
           if (localUser?.id) {
             existingProfile = await fetchUserProfileById(localUser.id);
           }
-          if (!existingProfile) {
-            existingProfile = await fetchLatestProfileByProvider(provider as any);
-          }
 
           if (existingProfile && existingProfile.nickname && !existingProfile.nickname.startsWith(provider === 'naver' ? '네이버' : '카카오')) {
             createLocalSession(existingProfile);
@@ -427,10 +424,10 @@ export default function HomePage() {
           } else {
             const defaultNick = provider === 'naver' ? '네이버 리스너' : '카카오 리스너';
             const defaultSeed = provider === 'naver' ? 'naver_user' : 'kakao_user';
-            const oauthUser = existingProfile || localUser || {
+            const oauthUser = (existingProfile && existingProfile.id ? existingProfile : (localUser && localUser.id ? localUser : null)) || {
               id: crypto.randomUUID(),
               nickname: defaultNick,
-              avatar_url: `https://api.dicebear.com/7.x/bottts/svg?seed=${defaultSeed}`,
+              avatar_url: `https://api.dicebear.com/7.x/bottts/svg?seed=${defaultSeed}_${Date.now()}`,
               auth_provider: provider,
             };
             createLocalSession(oauthUser);

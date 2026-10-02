@@ -106,14 +106,14 @@ export async function signInWithPin(nickname: string, pinCode: string): Promise<
 export function createLocalSession(profile: { id: string; nickname: string; avatar_url?: string; auth_provider?: string }) {
   if (typeof window !== 'undefined') {
     sessionStorage.setItem('mood_user_session', JSON.stringify(profile));
-    localStorage.removeItem('mood_user_session');
+    localStorage.setItem('mood_user_session', JSON.stringify(profile));
   }
   return profile;
 }
 
 export function getLocalSession() {
   if (typeof window !== 'undefined') {
-    const raw = sessionStorage.getItem('mood_user_session');
+    const raw = sessionStorage.getItem('mood_user_session') || localStorage.getItem('mood_user_session');
     if (raw) {
       try {
         return JSON.parse(raw);
@@ -121,7 +121,6 @@ export function getLocalSession() {
         return null;
       }
     }
-    localStorage.removeItem('mood_user_session');
   }
   return null;
 }
