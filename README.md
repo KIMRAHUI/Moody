@@ -1,1 +1,297 @@
 
+# Moody (무디)
+
+> 웹캠 실시간 표정 감지 기반 음원 추천 플레이어
+
+Moody는 웹캠으로 표정을 읽어 지금 기분에 맞는 음악을 틀어 주는 웹 플레이어입니다.
+표정을 7가지 감정(happy, sad, angry, neutral, surprise, fear, disgust)으로 분류하는 모델을 직접 학습해 ONNX로 변환했고, 추론은 서버가 아니라 사용자의 브라우저 안에서 실행됩니다.
+
+| 항목 | 내용 |
+|---|---|
+| 배포 주소 | https://moody-blond-seven.vercel.app |
+| 형태 | 개인 프로젝트 (기획, 모델 학습, 프런트엔드, DB, 배포) |
+| 기간 | 2026.08 – 2026.10 |
+| 핵심 기술 | PyTorch, ONNX Runtime Web, MediaPipe FaceMesh, Next.js 14, Supabase |
+| 이전 이름 | MoodTurntable. 개발 중 Moody로 변경했으며, W&B 프로젝트와 모델 폴더 이름에는 이전 이름이 남아 있습니다. |
+
+## 한눈에 보기
+
+| 지표 | 값 |
+|---|---|
+| 표정 분류 정확도 (FER-2013 test, 7클래스) | 67.11% |
+| 모델 | MobileNetV3-Small, 약 152만 파라미터 |
+| 배포 모델 크기 | 5.82 MB (양자화본 1.56 MB) |
+| 추론 위치 | 브라우저 (WebAssembly), 서버 GPU 없음 |
+| 추론 주기 | 표정 분류 약 300 ms, 얼굴 탐지 약 700 ms |
+| 서버로 전송되는 영상 | 없음 |
+
+## 주요 기능
+
+| 기능 | 설명 |
+|---|---|
+| 표정 기반 추천 | 웹캠 프레임에서 얼굴을 찾아 7가지 감정으로 분류하고, 그 결과로 곡을 검색해 플레이리스트를 만듭니다. |
+| 3곡 단위 재탐지 | 표정이 바뀔 때마다 곡을 갈아 끼우지 않고, 3곡을 다 들은 시점의 표정으로만 다음 추천을 갱신합니다. |
+| 아티스트 다채율 믹스 | 특정 가수의 곡이 도배되지 않도록 가수당 최대 1곡 제한 필터를 적용하여 다채로운 6명의 아티스트 곡으로 플레이리스트를 구성합니다. |
+| 보조 질문 | 캠만으로 판단하기 어려운 경우를 위해 객관식 질문 3개의 답을 캠 결과와 55:45로 합산합니다. |
+| 턴테이블 플레이어 | LP 회전 애니메이션, 셔플·반복, 탭을 옮겨도 끊기지 않는 재생과 미니 플레이어를 제공합니다. |
+| 음원 검색 & 실시간 차트 | iTunes 30초 미리듣기 기반 검색, 한글 초성 검색(예: `ㄴㅈㅅ`), 실시간 인기 음원 랭킹 TOP 10 보기를 지원합니다. |
+| 내 플레이리스트 · 둘러보기 | 플레이리스트 저장, 공개 여부 설정, 좋아요·스크랩 수 기준 정렬을 지원합니다. |
+| 그룹 룸 | 초대 코드나 링크로 참여해 함께 곡을 담는 공용 플레이리스트입니다. (방장 자동 승계 지원) |
+| 소셜 로그인 & 세션 복원 | 카카오·네이버 로그인 인가 코드를 서버에서 토큰으로 교환해 고유 회원번호로 식별하며, 재로그인 시 닉네임과 내 보관함이 자동 복원됩니다. |
+| 관리자 | 신고 처리, 닉네임·플레이리스트 제목 변경 요청 기능이 있는 관리자 페이지입니다. |
+
+## 시스템 구조
+
+표정 인식은 전부 브라우저에서 끝나고, 서버는 음원 검색 프록시, OAuth 인가 코드 토큰 교환, 관리자 PIN 검증만 맡습니다.
+
+```mermaid
+flowchart TD
+    subgraph Browser["브라우저"]
+        Cam["웹캠 프레임"] --> FM["MediaPipe FaceMesh<br/>얼굴 위치 탐지"]
+        FM --> Crop["얼굴 기준 정사각형 크롭<br/>224x224, ImageNet 정규화"]
+        Crop --> ORT["ONNX Runtime Web (WASM)<br/>MobileNetV3-Small"]
+        ORT --> EMA["EMA 스무딩"]
+        Quiz["보조 질문 3개"] --> Blend
+        EMA --> Blend["캠 55 : 질문 45 합산"]
+        Blend --> Mood["감정, Valence, Energy"]
+        Mood --> Player["턴테이블 플레이어"]
+    end
+
+    subgraph Server["Vercel (Next.js Route Handlers)"]
+        Search["/api/search-tracks"]
+        Comment["/api/generate-comment"]
+        OAuth["/api/v1/auth/kakao/callback<br/>/api/v1/auth/naver/callback"]
+        Pin["/api/admin/verify-pin"]
+    end
+
+    Mood --> Search
+    Search --> iTunes["iTunes Search API"]
+    Mood --> Comment
+    OAuth --> DB[("Supabase PostgreSQL")]
+    Player --> DB
+```
+
+## 표정 인식 모델
+
+### 학습 설정
+
+| 항목 | 내용 |
+|---|---|
+| 데이터셋 | Kaggle FER-2013 (48x48 얼굴 이미지, 7클래스) |
+| 데이터 분할 | train 24,403 / val 4,306 / test 7,178. test는 학습에 쓰지 않고 최종 평가에만 사용 |
+| 백본 | MobileNetV3-Small (ImageNet 사전학습) |
+| 분류 헤드 | Linear(576→1024) → Hardswish → Dropout(0.2) → Linear(1024→7) |
+| 전처리 | Resize(224) → ToTensor → ImageNet 정규화 |
+| 손실 함수 | 클래스 가중 Cross-Entropy (역빈도 가중치, 상한 5.0) |
+| 옵티마이저 | AdamW (lr 3e-4, weight decay 1e-4), CosineAnnealingLR |
+| 학습 환경 | Google Colab T4, 10 epoch, 16분 33초 |
+| 실험 기록 | Weights & Biases |
+
+FER-2013은 클래스 편중이 큽니다. happy가 7,215장인 데 비해 disgust는 436장뿐이라, 역빈도 가중치를 그대로 쓰면 disgust 가중치가 9.41까지 올라갑니다. 손실이 한 클래스에 끌려가지 않도록 상한을 5.0으로 잘랐습니다.
+
+### 결과
+
+| 구분 | 정확도 |
+|---|---|
+| 검증 (val, best) | 66.44% |
+| 테스트 (test) | 67.11% |
+
+| 클래스 | F1 (val) |
+|---|---|
+| happy | 0.86 |
+| surprise | 0.77 |
+| disgust | 0.63 |
+| neutral | 0.63 |
+| angry | 0.57 |
+| sad | 0.55 |
+| fear | 0.50 |
+
+happy와 surprise는 잘 구분하지만 fear, sad, angry, neutral처럼 표정 변화가 작은 부정 감정끼리는 자주 섞입니다. 마지막 epoch에서 학습 정확도는 78%까지 올랐는데 검증 정확도는 66% 근처에 머물러, 과적합이 시작되는 구간에서 학습을 끝냈습니다.
+
+### 모델 파일
+
+| 파일 | 크기 | 설명 |
+|---|---|---|
+| `best_model.pth` | 5.95 MB | 검증 정확도 최고 시점의 PyTorch 체크포인트 |
+| `emotion_mobilenetv3.onnx` | 6.11 MB | ONNX 변환본 (opset 18). Softmax를 그래프에 포함 |
+| `emotion_mobilenetv3_preprocessed.onnx` | 5.82 MB | 그래프 최적화를 거친 FP32 모델. 현재 배포본 |
+| `emotion_mobilenetv3_quant.onnx` | 1.56 MB | 동적 양자화(QUInt8)본. 원본 대비 74.5% 축소 |
+
+배포 모델의 입력은 `[1, 3, 224, 224]`, 출력은 `[1, 7]` 확률입니다. 저장소에는 배포본만 `public/model/`에 포함되어 있습니다.
+
+## 브라우저 추론 파이프라인
+
+| 단계 | 처리 | 구현 |
+|---|---|---|
+| 1. 얼굴 탐지 | FaceMesh 랜드마크 468개의 경계 상자를 약 700 ms마다 갱신 | `src/lib/cv/faceDetection.ts` |
+| 2. 크롭 | 얼굴 상자의 1.25배 정사각형. 얼굴을 놓치면 직전 위치 유지 | `src/lib/cv/useWebcamEmotion.ts` |
+| 3. 전처리 | 224x224 리사이즈, ImageNet mean/std 정규화, NCHW 텐서 변환 | `src/lib/cv/onnxInference.ts` |
+| 4. 추론 | ONNX Runtime Web WASM 백엔드, 약 300 ms 간격으로 제한 | `src/lib/cv/onnxInference.ts` |
+| 5. 스무딩 | 확률 분포에 EMA 적용 (α = 0.35) | `src/lib/cv/onnxInference.ts` |
+| 6. 합산 | 보조 질문 결과와 확률 단위로 가중 합산 (캠 0.55, 질문 0.45) | `src/lib/cv/moodQuiz.ts` |
+| 7. 지표 계산 | 확률 분포에서 Valence(-1~1), Energy(0~1) 산출 | `src/lib/cv/onnxInference.ts` |
+
+모델을 불러오지 못하면 밝기와 움직임 기반의 간단한 휴리스틱으로 대체하고, 화면에 현재 모드와 오류 원문을 표시합니다.
+
+Valence와 Energy는 감정 확률의 가중합입니다.
+
+| 감정 | Valence 가중치 | Energy 가중치 |
+|---|---|---|
+| happy | +1.0 | 0.7 |
+| surprise | +0.5 | 0.9 |
+| neutral | 0.0 | 0.2 |
+| disgust | -0.5 | 0.5 |
+| fear | -0.6 | 0.6 |
+| sad | -0.7 | 0.1 |
+| angry | -0.8 | 0.9 |
+
+## 감정에서 음악으로
+
+감정마다 다채로운 아티스트 키워드 풀을 두고, 여러 가수/장르의 곡을 동시에 검색한 뒤 가수당 최대 1곡 제한 필터를 적용해 중복을 제거하고 섞어 6곡을 구성합니다. 가입할 때 고른 취향 키워드가 있으면 그 키워드를 섞습니다. 한국 스토어에서 먼저 검색하고 결과가 없을 때만 글로벌 스토어로 넘어갑니다.
+
+| 감정 | 아티스트 키워드 예시 |
+|---|---|
+| happy | NewJeans, AKMU, 아이유, 에스파, IVE |
+| sad | 성시경, 폴킴, 박효신, 태연, DAY6 |
+| angry | 윤도현, 국카스텐, 자우림, SEVENTEEN |
+| neutral | 잔나비, 데이식스, 이무진, 검정치마, Zion.T |
+| surprise | NMIXX, LE SSERAFIM, RIIZE, STAYC |
+
+음원 소스는 `MusicAdapter` 인터페이스 뒤에 두어, iTunes 외의 소스로 바꿀 때 어댑터만 교체하면 되도록 했습니다.
+
+## 문제 해결 기록
+
+| 증상 | 원인 | 해결 |
+|---|---|---|
+| 웃어도 neutral이나 sad로 분류됨 | ONNX 그래프에 Softmax가 이미 있는데 앱에서 한 번 더 적용해 분포가 평평해짐 | 모델 출력을 확률로 그대로 쓰는 경로를 분리 |
+| 앉은 위치에 따라 결과가 크게 흔들림 | 화면 중앙을 고정 비율로 잘라 얼굴이 벗어나거나 배경이 섞임 | FaceMesh로 얼굴 위치를 찾아 그 기준으로 크롭 |
+| 얼굴을 잡아도 오분류가 많음 | 학습 데이터는 얼굴이 꽉 찬 이미지인데 크롭 여백을 1.6배로 둠 | 학습 노트북의 전처리를 확인하고 1.25배로 축소 |
+| 모델이 계속 로딩 중에 머무름 | 멀티스레드 WASM은 SharedArrayBuffer가 필요한데 COOP/COEP 헤더가 없음 | 스레드 수를 1로 고정하고 25초 타임아웃 추가 |
+| `no available backend found` 오류 | 실제로 로드된 런타임(JSEP 빌드)과 주입한 wasm 바이너리의 빌드가 다름 | 런타임과 같은 빌드의 wasm을 직접 fetch해 주입 |
+| `import { FaceMesh }`가 undefined | npm 번들이 export 없이 전역 변수만 설정하는 스크립트 | 스크립트 태그로 로드한 뒤 `window.FaceMesh`에서 읽음 |
+| 배포 환경에서 wasm 파일 404 | `.gitignore`의 `model/` 규칙이 `public/model/`까지 제외 | 규칙을 `/model/`로 좁혀 루트 폴더만 제외 |
+| 카카오 로그인 KOE205 | Supabase 카카오 연동이 비즈 앱 심사가 필요한 이메일 항목을 항상 요청 | 인가 요청을 직접 구성해 닉네임·프로필 사진만 요청 |
+| 로그아웃 후 재로그인 시 닉네임 창 다시 뜸 | 서버 단 인가 코드 토큰 교환 및 회원 고유 번호 식별 부재 | 서버 Callback API에서 토큰 교환 후 `provider_user_id`로 DB 세션 자동 복원 |
+| URL 주소창 파라미터 변조 위험 | OAuth 반환 시 URL Query String으로 `profile_id`를 노출 | `SameSite=Lax` 보안 쿠키(`mood_oauth_profile_id`)로 세션 전달 |
+| 특정 1개 가수의 곡으로 플레이리스트 도배됨 | 검색 키워드 1개에서 6곡을 한꺼번에 가져옴 | 아티스트당 최대 1곡 제한 필터(`artistCountMap < 1`)로 다채율 보장 |
+| 탭을 옮기면 음악이 끊김 | 조건부 렌더링으로 `<audio>`가 언마운트됨 | 플레이어를 항상 마운트해 두고 CSS로만 숨김 |
+| 동시에 누르면 좋아요 수가 누락됨 | 값을 읽어 1을 더해 다시 쓰는 구조 | 좋아요 행을 추가·삭제한 뒤 행 개수를 다시 세어 반영 |
+| 관리자 PIN이 클라이언트 번들에 노출됨 | `NEXT_PUBLIC_` 환경 변수를 클라이언트에서 비교 | 서버 Route Handler에서만 비교하고 결과만 반환 |
+
+## 기술 스택
+
+| 구분 | 사용 기술 |
+|---|---|
+| 모델 학습 | PyTorch, torchvision, Weights & Biases, Google Colab |
+| 모델 변환 | ONNX (opset 18), ONNX Runtime 양자화 도구 |
+| 브라우저 추론 | onnxruntime-web 1.29 (WASM), MediaPipe FaceMesh |
+| 프런트엔드 | Next.js 14 (App Router), React 18, TypeScript 5 |
+| 스타일 | Tailwind CSS, Framer Motion, Lucide Icons |
+| 데이터 | Supabase (PostgreSQL, Realtime) |
+| 외부 API | iTunes Search API, Kakao·Naver OAuth |
+| 배포 | Vercel |
+
+## 서버 API
+
+| 경로 | 메서드 | 역할 |
+|---|---|---|
+| `/api/search-tracks` | GET | iTunes 검색 프록시. 초성 검색 처리, `limit`을 1~25로 제한 |
+| `/api/generate-comment` | POST | 감정과 닉네임으로 플레이리스트 코멘트 생성 |
+| `/api/admin/verify-pin` | POST | 관리자 PIN을 서버 환경 변수와 비교 |
+| `/api/v1/auth/kakao/callback` | GET | 카카오 로그인 인가 코드 토큰 교환, 회원 고유 번호 식별 및 보안 쿠키 발급 |
+| `/api/v1/auth/naver/callback` | GET | 네이버 로그인 인가 코드 토큰 교환, 회원 고유 번호 식별 및 보안 쿠키 발급 |
+
+## 데이터베이스
+
+| 테이블 | 역할 |
+|---|---|
+| `mood_profiles` | 사용자 프로필, 로그인 방식, 고유 회원번호(`provider_user_id`), 취향 키워드, 닉네임 상태 |
+| `mood_playlists` | 플레이리스트 (감정 태그, 공개 여부, 좋아요·스크랩 수) |
+| `mood_playlist_tracks` | 플레이리스트에 담긴 곡과 순서 |
+| `mood_track_contributors` | 그룹 룸에서 곡별로 누가 담았는지 기록 |
+| `mood_groups` | 그룹 룸, 초대 코드, 방장 |
+| `mood_group_members` | 그룹 멤버와 참여 시각 |
+| `mood_user_saved_playlists` | 내 플레이리스트에 저장한 목록 |
+| `mood_playlist_likes` | 좋아요 |
+| `mood_playlist_reports` | 신고 내역과 처리 상태 |
+
+그룹 인원 제한(최대 3명)은 INSERT 트리거로, 방장이 나갈 때의 승계는 참여 시각이 가장 빠른 멤버에게 넘기는 DB 함수로 처리하도록 설계했습니다.
+
+## 프로젝트 구조
+
+```text
+Moody
+├── public/
+│   └── model/                  배포용 ONNX 모델과 ONNX Runtime WASM
+└── src/
+    ├── app/                    Next.js App Router
+    │   ├── page.tsx            메인 (홈, 둘러보기, 내 플레이리스트, 그룹)
+    │   ├── admin/              관리자 페이지
+    │   ├── group/[code]/       그룹 초대 링크
+    │   └── api/                Route Handlers (검색, 코멘트, OAuth 토큰 교환)
+    ├── components/
+    │   ├── cam/                웹캠 뷰파인더와 보조 질문 (ViewfinderModal)
+    │   ├── turntable/          턴테이블 플레이어 (RetroTurntable)
+    │   ├── explore/            둘러보기 (ExploreView)
+    │   ├── library/            내 플레이리스트 (LibraryView)
+    │   ├── group/              그룹 룸 (GroupRoomView)
+    │   ├── artist/             아티스트 음원 모달 (ArtistHeaderModal)
+    │   ├── search/             음원 검색 모달 (DraggableSearchModal)
+    │   ├── auth/               로그인, 닉네임·취향 설정
+    │   └── common/             공용 모달, 신고, 로딩 표시
+    ├── context/                전역 로딩 상태 (LoadingContext)
+    └── lib/
+        ├── cv/                 얼굴 탐지, ONNX 추론, 감정 합산
+        ├── music/              iTunes 어댑터, 초성 검색, 인기 아티스트 데이터
+        ├── auth/               로그인 처리
+        └── supabase/services/  playlist, group, user, admin 서비스
+```
+
+## 시작하기
+
+Node.js 18 이상이 필요합니다.
+
+### 1. 클론과 의존성 설치
+
+```bash
+git clone https://github.com/KIMRAHUI/Moody.git
+cd Moody
+npm install
+```
+
+### 2. 환경 변수 설정
+
+`.env.example`을 복사해 `.env.local`을 만들고 값을 채웁니다.
+
+```bash
+cp .env.example .env.local
+```
+
+| 환경 변수 | 용도 | 노출 범위 |
+|---|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase 프로젝트 URL | 클라이언트 |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase 공개 키 | 클라이언트 |
+| `NEXT_PUBLIC_KAKAO_CLIENT_ID` | 카카오 REST API 키 | 클라이언트 |
+| `NEXT_PUBLIC_NAVER_CLIENT_ID` | 네이버 Client ID | 클라이언트 |
+| `NAVER_CLIENT_SECRET` | 네이버 Client Secret | 서버 전용 |
+| `ADMIN_PIN` | 관리자 페이지 PIN | 서버 전용 |
+| `LLM_API_KEY` | 코멘트 생성용 LLM 키 (선택) | 서버 전용 |
+
+### 3. 개발 서버 실행
+
+```bash
+npm run dev
+```
+
+브라우저에서 `http://localhost:3000`으로 접속합니다. 웹캠을 쓰려면 카메라 권한을 허용해야 합니다.
+
+## 한계와 다음 단계
+
+- 모델 정확도는 FER-2013에서 흔히 보고되는 60%대 후반 수준입니다. 저해상도 흑백 데이터로 학습해 실제 컬러 웹캠 환경과 차이가 있고, fear·sad·angry가 특히 약합니다. 웹캠 이미지 추가, 데이터 증강, 혼동 행렬 기반 재학습이 다음 과제입니다.
+- 양자화 모델(1.56 MB)은 만들어 두었지만 배포에는 FP32 모델을 쓰고 있습니다. 브라우저에서 정확도 차이를 확인한 뒤 교체할 계획입니다.
+- 플레이리스트 코멘트는 현재 감정별 템플릿 문장으로 제공합니다. CV가 추론한 감정 수치를 LLM 프롬프트로 넘겨 문장을 생성하는 연동은 인터페이스만 준비된 상태입니다.
+
+## 라이선스
+
+© 2026 Moody. All rights reserved.
+```
