@@ -411,23 +411,41 @@ export default function HomePage() {
         setIsAuthResolving(true);
         window.history.replaceState({}, document.title, window.location.pathname);
         authInitPromises.push((async () => {
-          const localUser = getLocalSession() || getProviderSession(provider);
           let existingProfile = null;
-          if (localUser?.id) {
-            existingProfile = await fetchUserProfileById(localUser.id);
+
+          // 1. 보안: 서버 Callback 쿠키(mood_oauth_profile_id)에서 profile_id 읽기
+          const cookieMatch = document.cookie.match(/(?:^|; )mood_oauth_profile_id=([^;]*)/);
+          const cookieProfileId = cookieMatch ? decodeURIComponent(cookieMatch[1]) : null;
+
+          if (cookieProfileId) {
+            existingProfile = await fetchUserProfileById(cookieProfileId);
           }
 
+          // 2. 쿠키가 없거나 DB 실패 시 동일 제공자의 로컬 세션 ID로 복원 시도
+          if (!existingProfile) {
+            const localUser = getLocalSession() || getProviderSession(provider);
+            if (localUser?.id && localUser?.auth_provider === provider) {
+              existingProfile = await fetchUserProfileById(localUser.id);
+            }
+          }
+
+          // 3. 프로필 복원 및 닉네임 설정 여부 판단
           if (existingProfile && existingProfile.nickname && !existingProfile.nickname.startsWith(provider === 'naver' ? '네이버' : '카카오')) {
             createLocalSession(existingProfile);
             setCurrentUser(existingProfile);
             checkUserNeedsNickname(existingProfile, false);
+          } else if (existingProfile) {
+            createLocalSession(existingProfile);
+            setCurrentUser(existingProfile);
+            checkUserNeedsNickname(existingProfile, true);
           } else {
-            const defaultNick = provider === 'naver' ? '네이버 리스너' : '카카오 리스너';
-            const defaultSeed = provider === 'naver' ? 'naver_user' : 'kakao_user';
-            const oauthUser = (existingProfile && existingProfile.id ? existingProfile : (localUser && localUser.id ? localUser : null)) || {
+            const randomSuffix = Math.random().toString(36).substring(2, 6);
+            const defaultNick = provider === 'naver' ? `네이버 리스너_${randomSuffix}` : `카카오 리스너_${randomSuffix}`;
+            const defaultSeed = crypto.randomUUID().substring(0, 8);
+            const oauthUser = {
               id: crypto.randomUUID(),
               nickname: defaultNick,
-              avatar_url: `https://api.dicebear.com/7.x/bottts/svg?seed=${defaultSeed}_${Date.now()}`,
+              avatar_url: `https://api.dicebear.com/7.x/bottts/svg?seed=${defaultSeed}`,
               auth_provider: provider,
             };
             createLocalSession(oauthUser);
