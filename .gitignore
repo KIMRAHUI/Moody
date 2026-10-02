@@ -1,0 +1,41 @@
+# dependencies
+/node_modules
+/.pnpm-store
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.dev.log
+.server.log
+
+# local env files
+.env*.local
+.env
+
+# vercel
+.vercel
+
+# typescript build cache
+*.tsbuildinfo
+
+# internal logs, AI outputs & temporary captures
+Claude outputs/
+.claude/
+화면 캡처*.png
+
+# ML training model outputs
+model/
+
+# IDE & OS
+.DS_Store
+*.pem
+.idea/
+.vscode/

@@ -1,0 +1,39 @@
+@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #000000;
+  --foreground: #ffffff;
+}
+
+/* 1. 프로젝트 전체 스크롤바 100% 완전 숨김 */
+* {
+  -ms-overflow-style: none !important;  /* IE and Edge */
+  scrollbar-width: none !important;     /* Firefox */
+}
+*::-webkit-scrollbar {
+  display: none !important;             /* Chrome, Safari, Opera */
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* 2. 프로젝트 전체 한글 단어 단위 자연스러운 줄바꿈 (어색한 단어 중간 파절 방지) */
+body, h1, h2, h3, h4, h5, h6, p, span, button, a {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+body {
+  color: var(--foreground);
+  background-color: var(--background);
+  font-family: var(--font-sans), 'Pretendard', -apple-system, BlinkMacSystemFont, 'Circular', 'Segoe UI', Roboto, sans-serif;
+  min-height: 100vh;
+}
+
+/* Custom Vinyl Groove Background Pattern */
+.vinyl-grooves {
+  background: radial-gradient(circle, #1a1a1a 30%, #2b2b2b 40%, #1a1a1a 50%, #222222 60%, #1a1a1a 70%);
+}
