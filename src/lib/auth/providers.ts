@@ -101,22 +101,25 @@ export async function signInWithPin(nickname: string, pinCode: string): Promise<
 }
 
 /**
- * 세션 저장/조회 헬퍼 함수 (탭/창을 닫으면 자동 파기되는 sessionStorage 사용)
+ * 세션 저장/조회 헬퍼 함수 (공용 PC 보안을 위해 브라우저 탭/창을 닫으면 자동 파기되는 sessionStorage 전용)
  */
 export function createLocalSession(profile: { id: string; nickname: string; avatar_url?: string; auth_provider?: string }) {
   if (typeof window !== 'undefined') {
     sessionStorage.setItem('mood_user_session', JSON.stringify(profile));
-    localStorage.setItem('mood_user_session', JSON.stringify(profile));
     if (profile.auth_provider) {
-      localStorage.setItem(`mood_provider_session_${profile.auth_provider}`, JSON.stringify(profile));
+      sessionStorage.setItem(`mood_provider_session_${profile.auth_provider}`, JSON.stringify(profile));
     }
+    // 기존 localStorage에 남아있을 수 있는 잔여 세션 파기
+    localStorage.removeItem('mood_user_session');
+    localStorage.removeItem('mood_provider_session_kakao');
+    localStorage.removeItem('mood_provider_session_naver');
   }
   return profile;
 }
 
 export function getLocalSession() {
   if (typeof window !== 'undefined') {
-    const raw = sessionStorage.getItem('mood_user_session') || localStorage.getItem('mood_user_session');
+    const raw = sessionStorage.getItem('mood_user_session');
     if (raw) {
       try {
         return JSON.parse(raw);
@@ -130,7 +133,7 @@ export function getLocalSession() {
 
 export function getProviderSession(provider: string) {
   if (typeof window !== 'undefined') {
-    const raw = localStorage.getItem(`mood_provider_session_${provider}`);
+    const raw = sessionStorage.getItem(`mood_provider_session_${provider}`);
     if (raw) {
       try {
         return JSON.parse(raw);
@@ -163,6 +166,8 @@ export async function signOutUser() {
   const { error } = await supabase.auth.signOut();
   if (typeof window !== 'undefined') {
     sessionStorage.removeItem('mood_user_session');
+    sessionStorage.removeItem('mood_provider_session_kakao');
+    sessionStorage.removeItem('mood_provider_session_naver');
     localStorage.removeItem('mood_user_session');
     localStorage.removeItem('mood_provider_session_kakao');
     localStorage.removeItem('mood_provider_session_naver');
