@@ -657,66 +657,66 @@ export default function HomePage() {
         />
 
         {/* Header: 뽀얀 아이폰 액상 유리 느낌 (Unified White Liquid Glass) */}
-        <header className="sticky top-0 z-40 bg-white/15 backdrop-blur-2xl border-b border-white/20 px-3.5 sm:px-6 py-2.5 sm:py-4 flex items-center min-h-[52px]">
-          <div className="w-full relative flex items-center justify-between my-auto">
+        <header className="sticky top-0 z-40 bg-white/15 backdrop-blur-2xl border-b border-white/20 px-2.5 sm:px-6 py-2 sm:py-3.5 flex items-center min-h-[52px]">
+          <div className="w-full relative flex items-center justify-between my-auto gap-1">
 
-            {/* Brand Logo (Far Left - 로그인 시 모바일에서는 공간 확보를 위해 숨김) */}
-            <div className={`items-center cursor-pointer z-10 select-none my-auto ${currentUser ? 'hidden sm:flex' : 'flex'}`} onClick={() => setActiveTab('home')}>
-              <span className="font-black text-base sm:text-lg tracking-tight text-white uppercase drop-shadow whitespace-nowrap">
+            {/* Brand Logo (Far Left) */}
+            <div className={`items-center cursor-pointer z-10 select-none shrink-0 my-auto ${currentUser ? 'hidden xs:flex' : 'flex'}`} onClick={() => setActiveTab('home')}>
+              <span className="font-black text-sm sm:text-lg tracking-tight text-white uppercase drop-shadow whitespace-nowrap">
                 Moody
               </span>
             </div>
 
             {/* Navigation Tabs (Frosted Glass Pill Tabs - 로그인 유저 전용) */}
             {currentUser && (
-              <nav className="flex-1 sm:flex-initial relative sm:absolute sm:top-1/2 sm:-translate-y-1/2 sm:left-1/2 sm:-translate-x-1/2 z-10 flex items-center justify-start sm:justify-center gap-1 sm:gap-1.5 bg-white/15 p-1 sm:p-1.5 rounded-full border border-white/30 max-w-[calc(100vw-65px)] sm:max-w-none overflow-x-auto whitespace-nowrap select-none my-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <nav className="flex-1 sm:flex-initial relative sm:absolute sm:top-1/2 sm:-translate-y-1/2 sm:left-1/2 sm:-translate-x-1/2 z-10 flex items-center justify-center gap-0.5 sm:gap-1.5 bg-white/15 p-1 sm:p-1.5 rounded-full border border-white/30 whitespace-nowrap select-none mx-auto shrink-0 my-auto">
                 <button
                     onClick={() => setActiveTab('home')}
-                    className={`px-2 sm:px-4 py-1 sm:py-2 rounded-full text-[10px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition-colors duration-300 shrink-0 ${
+                    className={`px-1.5 sm:px-4 py-1 sm:py-2 rounded-full text-[10px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition-colors duration-300 shrink-0 ${
                         activeTab === 'home'
                             ? 'bg-white text-black font-bold shadow-md'
                             : 'text-white/80 hover:text-white hover:bg-white/10'
                     }`}
                 >
-                  <Home className="w-3.5 h-3.5 shrink-0" />
+                  <Home className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                   <span className="sm:hidden">홈</span>
                   <span className="hidden sm:inline">{currentUser?.nickname || '홈'}</span>
                 </button>
 
                 <button
                     onClick={() => setActiveTab('explore')}
-                    className={`px-2 sm:px-4 py-1 sm:py-2 rounded-full text-[10px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition-colors duration-300 shrink-0 ${
+                    className={`px-1.5 sm:px-4 py-1 sm:py-2 rounded-full text-[10px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition-colors duration-300 shrink-0 ${
                         activeTab === 'explore'
                             ? 'bg-white text-black font-bold shadow-md'
                             : 'text-white/80 hover:text-white hover:bg-white/10'
                     }`}
                 >
-                  <Compass className="w-3.5 h-3.5 shrink-0" />
+                  <Compass className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                   <span>둘러보기</span>
                 </button>
 
                 <button
                     onClick={() => setActiveTab('library')}
-                    className={`px-2 sm:px-4 py-1 sm:py-2 rounded-full text-[10px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition-colors duration-300 shrink-0 ${
+                    className={`px-1.5 sm:px-4 py-1 sm:py-2 rounded-full text-[10px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition-colors duration-300 shrink-0 ${
                         activeTab === 'library'
                             ? 'bg-white text-black font-bold shadow-md'
                             : 'text-white/80 hover:text-white hover:bg-white/10'
                     }`}
                 >
-                  <Folder className="w-3.5 h-3.5 shrink-0" />
+                  <Folder className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                   <span className="sm:hidden">보관함</span>
                   <span className="hidden sm:inline">내 플레이리스트</span>
                 </button>
 
                 <button
                     onClick={() => setActiveTab('group')}
-                    className={`px-2 sm:px-4 py-1 sm:py-2 rounded-full text-[10px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition-colors duration-300 shrink-0 ${
+                    className={`px-1.5 sm:px-4 py-1 sm:py-2 rounded-full text-[10px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition-colors duration-300 shrink-0 ${
                         activeTab === 'group'
                             ? 'bg-white text-black font-bold shadow-md'
                             : 'text-white/80 hover:text-white hover:bg-white/10'
                     }`}
                 >
-                  <Users className="w-3.5 h-3.5 shrink-0" />
+                  <Users className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                   <span className="sm:hidden">그룹</span>
                   <span className="hidden sm:inline">그룹 룸</span>
                 </button>
@@ -724,7 +724,7 @@ export default function HomePage() {
             )}
 
             {/* User Auth / Logout Button (Far Right) */}
-            <div className="z-10 flex items-center shrink-0 ml-auto sm:ml-0 my-auto min-w-[24px]">
+            <div className="z-10 flex items-center shrink-0 ml-auto sm:ml-0 my-auto">
               {currentUser ? (
                   <div className="flex items-center gap-1 sm:gap-2.5">
                     <div
@@ -732,18 +732,18 @@ export default function HomePage() {
                           setIsWarningNotice(false);
                           setIsNicknameModalOpen(true);
                         }}
-                        className="flex items-center gap-1 sm:gap-2 bg-white/20 hover:bg-white/35 cursor-pointer transition-all px-2 sm:px-3.5 py-1 sm:py-1.5 rounded-full border border-white/30 text-[10px] sm:text-xs font-bold text-white active:scale-95"
+                        className="flex items-center bg-white/20 hover:bg-white/35 cursor-pointer transition-all px-2 sm:px-3.5 py-1 sm:py-1.5 rounded-full border border-white/30 text-[10px] sm:text-xs font-bold text-white active:scale-95 shrink-0"
                         title="별명 및 음악 취향 수정"
                     >
-                      <span className="max-w-[48px] sm:max-w-none truncate">{currentUser.nickname}</span>
+                      <span className="max-w-[44px] xs:max-w-[60px] sm:max-w-none truncate">{currentUser.nickname}</span>
                     </div>
                     <button
                         onClick={handleLogout}
-                        className="flex items-center gap-1 text-[10px] sm:text-xs font-black bg-white/20 text-white hover:bg-white/35 px-1.5 sm:px-3.5 py-1 sm:py-2 rounded-full border border-white/30 transition-colors"
+                        className="flex items-center justify-center p-1 sm:px-3.5 sm:py-2 text-[10px] sm:text-xs font-black bg-white/20 text-white hover:bg-white/35 rounded-full border border-white/30 transition-colors shrink-0"
                         title="로그아웃"
                     >
                       <LogOut className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                      <span className="hidden sm:inline">로그아웃</span>
+                      <span className="hidden sm:inline sm:ml-1">로그아웃</span>
                     </button>
                   </div>
               ) : null}
