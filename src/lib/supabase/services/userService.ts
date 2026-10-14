@@ -1,12 +1,16 @@
 import { supabase } from '../client';
 
+// 브라우저에 소셜 회원번호(provider_user_id)가 절대 노출되지 않도록 공개 필드만 명시
+const PUBLIC_PROFILE_FIELDS =
+  'id, nickname, avatar_url, auth_provider, music_keywords, nickname_status, nickname_requested_at, created_at';
+
 /**
- * 프로필 ID로 mood_profiles 조회
+ * 프로필 ID로 mood_profiles 조회 (소셜 회원번호 provider_user_id 제외)
  */
 export async function fetchUserProfileById(profileId: string) {
   const { data, error } = await supabase
     .from('mood_profiles')
-    .select('*')
+    .select(PUBLIC_PROFILE_FIELDS)
     .eq('id', profileId)
     .single();
 
@@ -15,12 +19,12 @@ export async function fetchUserProfileById(profileId: string) {
 }
 
 /**
- * 로그인 제공자(auth_provider) 기반 최신 프로필 조회
+ * 로그인 제공자(auth_provider) 기반 최신 프로필 조회 (소셜 회원번호 provider_user_id 제외)
  */
 export async function fetchLatestProfileByProvider(provider: string) {
   const { data, error } = await supabase
     .from('mood_profiles')
-    .select('*')
+    .select(PUBLIC_PROFILE_FIELDS)
     .eq('auth_provider', provider)
     .order('created_at', { ascending: false })
     .limit(1)
@@ -31,7 +35,7 @@ export async function fetchLatestProfileByProvider(provider: string) {
 }
 
 /**
- * 닉네임 중복 체크
+ * 닉네임 중복 체크 (조회)
  */
 export async function checkNicknameAvailable(nickname: string, excludeProfileId?: string): Promise<boolean> {
   let query = supabase
@@ -49,7 +53,7 @@ export async function checkNicknameAvailable(nickname: string, excludeProfileId?
 }
 
 /**
- * 프로필 생성 또는 갱신
+ * 프로필 생성 또는 갱신 (서버 Route Handler /api/users/profile 호출)
  */
 export async function saveUserProfile(params: {
   id?: string;
@@ -58,71 +62,24 @@ export async function saveUserProfile(params: {
   auth_provider?: string;
   music_keywords?: string[];
 }) {
-  const { id, nickname, avatar_url, auth_provider, music_keywords } = params;
-  const cleanNickname = nickname.trim();
-  const keywords = music_keywords || [];
+  try {
+    const res = await fetch('/api/users/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
 
-  const isUuid = !!id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-  const targetId = isUuid ? id! : crypto.randomUUID();
-
-  const { data: existing } = await supabase
-    .from('mood_profiles')
-    .select('id')
-    .eq('id', targetId)
-    .maybeSingle();
-
-  if (existing) {
-    const { data, error } = await supabase
-      .from('mood_profiles')
-      .update({
-        nickname: cleanNickname,
-        avatar_url: avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(cleanNickname)}`,
-        auth_provider: auth_provider || 'naver',
-        music_keywords: keywords,
-        nickname_status: 'COMPLETED',
-      })
-      .eq('id', targetId)
-      .select()
-      .single();
-
-    if (error) {
-      console.error('saveUserProfile UPDATE error:', error.message);
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      console.error('saveUserProfile API error:', json.error);
       return null;
     }
-    return data;
+
+    return json.profile;
+  } catch (err) {
+    console.error('saveUserProfile network error:', err);
+    return null;
   }
-
-  const insertPayload: any = {
-    id: targetId,
-    nickname: cleanNickname,
-    avatar_url: avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(cleanNickname)}`,
-    auth_provider: auth_provider || 'naver',
-    music_keywords: keywords,
-    nickname_status: 'COMPLETED',
-  };
-
-  const { data, error } = await supabase
-    .from('mood_profiles')
-    .insert([insertPayload])
-    .select()
-    .single();
-
-  if (error) {
-    console.error('saveUserProfile INSERT error:', error.message);
-    delete insertPayload.id;
-    const { data: autoData, error: autoErr } = await supabase
-      .from('mood_profiles')
-      .insert([insertPayload])
-      .select()
-      .single();
-
-    if (autoErr) {
-      console.error('saveUserProfile Fallback INSERT error:', autoErr.message);
-      return null;
-    }
-    return autoData;
-  }
-  return data;
 }
 
 /**
@@ -149,14 +106,19 @@ export async function createOrUpdateProfile(params: {
 }
 
 /**
- * [관리자용] 전체 유저 프로필 목록 조회
+ * [관리자용] 전체 유저 프로필 목록 조회 (관리자 전용 API 호출)
  */
 export async function fetchAllUserProfiles() {
-  const { data, error } = await supabase
-    .from('mood_profiles')
-    .select('*')
-    .order('id', { ascending: false });
-
-  if (error || !data) return [];
-  return data;
+  try {
+    const res = await fetch('/api/admin/users', { method: 'GET' });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      console.error('fetchAllUserProfiles API error:', json.error);
+      return [];
+    }
+    return json.users || [];
+  } catch (err) {
+    console.error('fetchAllUserProfiles network error:', err);
+    return [];
+  }
 }

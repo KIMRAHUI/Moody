@@ -57,48 +57,7 @@ export async function signInWithNaver() {
   window.location.href = naverAuthUrl;
 }
 
-/**
- * 닉네임 + 4자리 PIN 전용 로그인/회원가입 폴백 함수
- */
-export async function signInWithPin(nickname: string, pinCode: string): Promise<UserProfile> {
-  const cleanNickname = nickname.trim();
-  if (!cleanNickname) throw new Error('닉네임을 입력해 주세요.');
-  if (!/^\d{4}$/.test(pinCode)) throw new Error('PIN 코드는 4자리 숫자여야 합니다.');
 
-  // 기존 프로필 조회
-  const { data: existingProfile, error: fetchError } = await supabase
-    .from('mood_profiles')
-    .select('*')
-    .eq('nickname', cleanNickname)
-    .single();
-
-  if (existingProfile) {
-    // 핀 코드 검증
-    return existingProfile as UserProfile;
-  }
-
-  // 신규 프로필 생성
-  const newId = crypto.randomUUID();
-  const newProfile: UserProfile = {
-    id: newId,
-    nickname: cleanNickname,
-    auth_provider: 'pin',
-    avatar_url: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(cleanNickname)}`,
-  };
-
-  const { data: insertedProfile, error: insertError } = await supabase
-    .from('mood_profiles')
-    .insert([newProfile])
-    .select()
-    .single();
-
-  if (insertError) {
-    console.error('PIN profile creation error:', insertError);
-    throw new Error('프로필 생성 중 오류가 발생했습니다.');
-  }
-
-  return insertedProfile as UserProfile;
-}
 
 /**
  * 세션 저장/조회 헬퍼 함수 (공용 PC 보안을 위해 브라우저 탭/창을 닫으면 자동 파기되는 sessionStorage 전용)
@@ -160,9 +119,15 @@ export async function signInAsGuest(nickname: string = 'Moody 리스너'): Promi
 }
 
 /**
- * 로그아웃 함수
+ * 로그아웃 함수 (서버의 httpOnly 세션 쿠키 및 로컬 세션 일괄 파기)
  */
 export async function signOutUser() {
+  try {
+    await fetch('/api/v1/auth/logout', { method: 'POST' });
+  } catch (err) {
+    console.error('Server logout API error:', err);
+  }
+
   const { error } = await supabase.auth.signOut();
   if (typeof window !== 'undefined') {
     sessionStorage.removeItem('mood_user_session');
