@@ -42,7 +42,7 @@ Moody는 웹캠으로 표정을 읽어 지금 기분에 맞는 음악을 틀어 
 
 ## 시스템 구조
 
-표정 인식은 전부 브라우저에서 끝나고, 서버는 음원 검색 프록시, OAuth 인가 코드 토큰 교환, 관리자 PIN 검증만 맡습니다.
+표정 인식은 전부 브라우저에서 끝납니다. 브라우저는 Supabase 공개 키로 **조회만** 하고, 데이터 쓰기와 관리자 작업은 모두 서버 Route Handler가 서명된 세션 쿠키로 요청자를 확인한 뒤 서버 전용 키로 처리합니다.
 
 ```mermaid
 flowchart TD
@@ -61,14 +61,18 @@ flowchart TD
         Search["/api/search-tracks"]
         Comment["/api/generate-comment"]
         OAuth["/api/v1/auth/kakao/callback<br/>/api/v1/auth/naver/callback"]
-        Pin["/api/admin/verify-pin"]
+        Write["/api/playlists · /api/groups · /api/users<br/>세션 쿠키로 요청자 · 소유자 확인"]
+        Admin["/api/admin/*<br/>관리자 쿠키 확인"]
     end
 
     Mood --> Search
     Search --> iTunes["iTunes Search API"]
     Mood --> Comment
-    OAuth --> DB[("Supabase PostgreSQL")]
-    Player --> DB
+    OAuth -->|"service role"| DB[("Supabase PostgreSQL<br/>RLS: 공개 키는 조회만")]
+    Player -->|"저장 · 좋아요 · 그룹"| Write
+    Write -->|"service role"| DB
+    Admin -->|"service role"| DB
+    Player -.->|"조회 (anon)"| DB
 ```
 
 ## 표정 인식 모델
@@ -177,6 +181,8 @@ Valence와 Energy는 감정 확률의 가중합입니다.
 | 탭을 옮기면 음악이 끊김 | 조건부 렌더링으로 `<audio>`가 언마운트됨 | 플레이어를 항상 마운트해 두고 CSS로만 숨김 |
 | 동시에 누르면 좋아요 수가 누락됨 | 값을 읽어 1을 더해 다시 쓰는 구조 | 좋아요 행을 추가·삭제한 뒤 행 개수를 다시 세어 반영 |
 | 관리자 PIN이 클라이언트 번들에 노출됨 | `NEXT_PUBLIC_` 환경 변수를 클라이언트에서 비교 | 서버 Route Handler에서만 비교하고 결과만 반환 |
+| 누구나 다른 사람의 데이터를 수정 · 삭제할 수 있었음 | 브라우저가 공개 키로 DB에 직접 쓰고, 요청자도 브라우저가 보낸 회원 ID로 판단. RLS 정책도 전부 허용 | 쓰기 · 관리자 작업을 서버 Route Handler로 이전. HMAC 서명 · 만료 시각을 담은 httpOnly 세션 쿠키로 요청자를 확인하고 서버에서 소유자를 비교. RLS는 공개 키에 조회만 허용 |
+| 공개 키로 소셜 회원번호를 조회할 수 있었음 | `mood_profiles`의 모든 컬럼에 조회 권한이 열려 있음 | 컬럼 단위 권한으로 `provider_user_id`를 공개 키 조회에서 제외 |
 
 ## 기술 스택
 
@@ -197,9 +203,16 @@ Valence와 Energy는 감정 확률의 가중합입니다.
 |---|---|---|
 | `/api/search-tracks` | GET | iTunes 검색 프록시. 초성 검색 처리, `limit`을 1~25로 제한 |
 | `/api/generate-comment` | POST | 감정과 닉네임으로 플레이리스트 코멘트 생성 |
-| `/api/admin/verify-pin` | POST | 관리자 PIN을 서버 환경 변수와 비교 |
-| `/api/v1/auth/kakao/callback` | GET | 카카오 로그인 인가 코드 토큰 교환, 회원 고유 번호 식별 및 보안 쿠키 발급 |
-| `/api/v1/auth/naver/callback` | GET | 네이버 로그인 인가 코드 토큰 교환, 회원 고유 번호 식별 및 보안 쿠키 발급 |
+| `/api/v1/auth/kakao/callback` | GET | 카카오 인가 코드 토큰 교환, 회원 식별 후 서명된 httpOnly 세션 쿠키(30일) 발급 |
+| `/api/v1/auth/naver/callback` | GET | 네이버 인가 코드 토큰 교환, 회원 식별 후 서명된 httpOnly 세션 쿠키(30일) 발급 |
+| `/api/v1/auth/logout` | POST | 인증 쿠키 삭제 |
+| `/api/playlists` · `/api/playlists/[id]` | POST · PATCH · DELETE | 플레이리스트 생성 · 수정 · 삭제 (소유자 확인) |
+| `/api/playlists/[id]/tracks` | POST · DELETE | 곡 추가 · 삭제 (소유자 또는 그룹 멤버 확인) |
+| `/api/playlists/[id]/like` · `save` · `report` | POST | 좋아요 · 보관함 담기 · 신고 |
+| `/api/groups/invite-code` · `join` · `leave` | POST | 그룹 생성 · 참여 · 탈퇴 (방장 자동 승계) |
+| `/api/users/profile` | POST | 본인 닉네임 · 취향 키워드 수정 |
+| `/api/admin/verify-pin` | POST | 관리자 PIN 확인 후 서명된 관리자 쿠키(2시간) 발급 |
+| `/api/admin/*` | GET · POST · DELETE | 회원 · 신고 관리, 경고, 좋아요 초기화 (관리자 쿠키 확인) |
 
 ## 데이터베이스
 
@@ -274,6 +287,8 @@ cp .env.example .env.local
 | `NEXT_PUBLIC_KAKAO_CLIENT_ID` | 카카오 REST API 키 | 클라이언트 |
 | `NEXT_PUBLIC_NAVER_CLIENT_ID` | 네이버 Client ID | 클라이언트 |
 | `NAVER_CLIENT_SECRET` | 네이버 Client Secret | 서버 전용 |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase 서버 전용 키 (RLS 우회, 쓰기 작업용) | 서버 전용 |
+| `SESSION_SECRET` | 세션 · 관리자 쿠키 서명 키 (32자 이상) | 서버 전용 |
 | `ADMIN_PIN` | 관리자 페이지 PIN | 서버 전용 |
 | `LLM_API_KEY` | 코멘트 생성용 LLM 키 (선택) | 서버 전용 |
 
@@ -289,7 +304,7 @@ npm run dev
 
 - 모델 정확도는 FER-2013에서 흔히 보고되는 60%대 후반 수준입니다. 저해상도 흑백 데이터로 학습해 실제 컬러 웹캠 환경과 차이가 있고, fear·sad·angry가 특히 약합니다. 웹캠 이미지 추가, 데이터 증강, 혼동 행렬 기반 재학습이 다음 과제입니다.
 - 양자화 모델(1.56 MB)은 만들어 두었지만 배포에는 FP32 모델을 쓰고 있습니다. 브라우저에서 정확도 차이를 확인한 뒤 교체할 계획입니다.
-- 데이터 접근 제어가 아직 약합니다. 지금은 브라우저가 Supabase 공개 키로 DB를 직접 읽고 쓰고, 요청한 사람이 누구인지도 브라우저가 보낸 회원 ID로 판단합니다. RLS는 켜 두었지만 정책이 모든 요청을 허용하고 있고, 관리자 기능도 PIN은 서버에서 확인하지만 실제 작업은 브라우저에서 실행됩니다. 쓰기 작업과 관리자 기능을 서버 Route Handler로 옮겨 httpOnly 세션 쿠키로 요청자를 확인하고, 공개 키에는 조회만 허용하도록 RLS 정책을 좁히는 것이 다음 과제입니다.
+- 로그인은 카카오 · 네이버만 지원하고, 게스트 모드는 DB에 저장되지 않는 임시 계정이라 플레이리스트 저장 · 좋아요를 쓸 수 없습니다.
 - 플레이리스트 코멘트는 현재 감정별 템플릿 문장으로 제공합니다. CV가 추론한 감정 수치를 LLM 프롬프트로 넘겨 문장을 생성하는 연동은 인터페이스만 준비된 상태입니다.
 
 ## 라이선스
