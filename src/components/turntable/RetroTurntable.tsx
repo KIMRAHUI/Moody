@@ -24,7 +24,26 @@ import {
 import { EmotionLabel, Track } from '@/lib/music/types';
 import { ViewfinderModal } from '../cam/ViewfinderModal';
 import { itunesMusicAdapter, DEFAULT_COVER_FALLBACK } from '@/lib/music/itunesAdapter';
-import { useWebcamEmotion } from '@/lib/cv/useWebcamEmotion';
+import { useWebcamEmotion, type EmotionEngine } from '@/lib/cv/useWebcamEmotion';
+
+// 표정 분석 엔진 선택(기본 로컬 / TypeSafe Jev 실험)과 Jev 동의 여부를 기억하는 키.
+// 브라우저 저장소는 막혀 있을 수 있으므로(사파리 개인정보 모드 등) 항상 try/catch로 감싼다.
+const ENGINE_STORAGE_KEY = 'mood.emotionEngine';
+const JEV_CONSENT_STORAGE_KEY = 'mood.jevConsent';
+function readStorage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writeStorage(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    /* 저장 실패는 무시(이번 세션 동안만 유지) */
+  }
+}
 
 const EMOTION_CONFIG: Record<
   EmotionLabel,
@@ -154,6 +173,25 @@ export const RetroTurntable = forwardRef<RetroTurntableHandle, RetroTurntablePro
   // 하고, 실제 추천 갱신은 "한 번 기분 적용 → 3곡 재생 후 재탐지" 주기로만 트리거한다.
   // (그래서 onEmotionDetected 콜백은 연결하지 않는다 — 감지 결과는 매 프레임 currentResult로
   // 계속 갱신되며, 아래 곡 종료 카운터에서 필요할 때 그 값을 그대로 읽어 쓴다.)
+  // 표정 분석 엔진: 기본값은 로컬 ONNX. 동의한 사용자가 JEV를 고른 경우에만 'jev'를 복원한다.
+  const [emotionEngine, setEmotionEngine] = useState<EmotionEngine>('local');
+  const [jevConsentGiven, setJevConsentGiven] = useState(false);
+  useEffect(() => {
+    const consent = readStorage(JEV_CONSENT_STORAGE_KEY) === 'yes';
+    setJevConsentGiven(consent);
+    if (consent && readStorage(ENGINE_STORAGE_KEY) === 'jev') {
+      setEmotionEngine('jev');
+    }
+  }, []);
+  const handleChangeEngine = (next: EmotionEngine) => {
+    setEmotionEngine(next);
+    writeStorage(ENGINE_STORAGE_KEY, next);
+  };
+  const handleJevConsent = () => {
+    setJevConsentGiven(true);
+    writeStorage(JEV_CONSENT_STORAGE_KEY, 'yes');
+  };
+
   const {
     videoRef: webcamVideoRef,
     isWebcamActive,
@@ -167,8 +205,14 @@ export const RetroTurntable = forwardRef<RetroTurntableHandle, RetroTurntablePro
     isModelActive: isEmotionModelActive,
     modelLoadError: emotionModelLoadError,
     retryLoadModel: retryLoadEmotionModel,
+    activeEngine: activeEmotionEngine,
+    lastJevLatencyMs,
+    jevAvailable,
+    framingHint,
   } = useWebcamEmotion({
     autoSwitchEmotion: false,
+    // 서버에 Jev 키가 없으면 훅이 저장된 선택과 무관하게 로컬로 동작한다(jevAvailable === false).
+    engine: emotionEngine,
   });
 
   // 마지막으로 기분을 적용(수동 적용 또는 자동 재탐지)한 뒤 자연 재생으로 끝난 곡 수.
@@ -803,6 +847,14 @@ const EMOTION_KOREAN_LABELS: Record<EmotionLabel, string> = {
         onRetryLoadModel={retryLoadEmotionModel}
         facingMode={facingMode}
         onToggleFacingMode={toggleFacingMode}
+        emotionEngine={emotionEngine}
+        onChangeEngine={handleChangeEngine}
+        jevConsentGiven={jevConsentGiven}
+        onJevConsent={handleJevConsent}
+        activeEngine={activeEmotionEngine}
+        jevLatencyMs={lastJevLatencyMs}
+        jevAvailable={jevAvailable}
+        framingHint={framingHint}
         onStartWebcam={startWebcam}
         onStopWebcam={stopWebcam}
         onApplyEmotion={(selectedEmotion) => {

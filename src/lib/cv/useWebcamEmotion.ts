@@ -13,13 +13,47 @@ import {
 } from './onnxInference';
 import { loadFaceMesh, detectFaceBounds, FaceLandmarkBounds } from './faceDetection';
 
+export type EmotionEngine = 'local' | 'jev';
+/** 실제로 지금 결과를 내고 있는 엔진. fallback = Jev를 골랐지만 연속 실패로 잠시 로컬 모델을 쓰는 중 */
+export type ActiveEmotionEngine = 'local' | 'jev' | 'fallback';
+/** 뷰파인더 안내용: 얼굴이 너무 가깝거나(크롭이 화면 밖으로 넘침) 얼굴을 못 찾는 상태 */
+export type FramingHint = 'ok' | 'tooClose' | 'noFace';
+
 interface UseWebcamEmotionOptions {
   onEmotionDetected?: (result: EmotionResult) => void;
   autoSwitchEmotion?: boolean;
+  /** 기본값 'local'. 'jev'면 얼굴 크롭을 /api/jev-emotion(TypeSafe Jev)으로 보내 추론한다. */
+  engine?: EmotionEngine;
+}
+
+// ── TypeSafe Jev 옵션 엔진 설정 (실험 근거: experiments/2026-10-16-jev-vs-local.md) ──
+// Jev는 이미지 한 변이 280px 미만이면 거절하고, 저해상도에선 확신도가 떨어져서 320px로 보낸다.
+const JEV_INPUT_SIZE = 320;
+// 응답이 약 200ms라 지연은 문제없지만, 비용/호출 제한(서버 분당 40회)을 고려해 1.5초 간격.
+const JEV_INTERVAL_MS = 1500;
+const JEV_CLIENT_TIMEOUT_MS = 6000;
+// 연속 2회 실패하면 30초 동안 로컬 모델로 폴백했다가 다시 시도한다.
+const JEV_MAX_CONSECUTIVE_FAILURES = 2;
+const JEV_FALLBACK_MS = 30_000;
+// Jev가 "얼굴이 안 보인다"고 판단한 프레임은 EMA에 섞지 않는다.
+const JEV_MIN_FACE_VISIBLE = 0.5;
+// 안내 문구가 깜빡이지 않도록 같은 상태가 이 시간 이상 이어질 때만 바꾼다.
+const FRAMING_HINT_HOLD_MS = 1000;
+// FaceMesh가 이 시간 이상 얼굴을 못 찾으면 noFace로 본다(순간적인 놓침은 무시).
+const NO_FACE_AFTER_MS = 2000;
+
+interface FaceCrop {
+  sx: number;
+  sy: number;
+  size: number;
+  /** 얼굴 × 1.25 정사각형이 화면 짧은 변보다 커서 잘린 크롭(= 카메라가 너무 가까움) */
+  tooClose: boolean;
+  /** FaceMesh 얼굴 위치 기반 크롭이면 true, 고정 비율 폴백이면 false */
+  fromFace: boolean;
 }
 
 export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
-  const { onEmotionDetected, autoSwitchEmotion = true } = options;
+  const { onEmotionDetected, autoSwitchEmotion = true, engine = 'local' } = options;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null); // 휴리스틱 분석용(저해상도)
@@ -48,6 +82,27 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
   const lastFaceBoundsRef = useRef<FaceLandmarkBounds | null>(null);
   const faceDetectInFlightRef = useRef(false);
   const lastFaceDetectTimeRef = useRef(0);
+  const lastFaceFoundAtRef = useRef(0);
+  const faceSearchStartedAtRef = useRef(0);
+
+  // ── Jev 엔진 상태 ──
+  const engineRef = useRef<EmotionEngine>(engine);
+  const jevCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const jevInFlightRef = useRef(false);
+  const lastJevRequestTimeRef = useRef(0);
+  const jevFailuresRef = useRef(0);
+  const jevFallbackUntilRef = useRef(0);
+  const jevDisabledRef = useRef(false); // 서버에 키가 없으면(503) 이 세션 동안 Jev를 끈다
+  const activeEngineRef = useRef<ActiveEmotionEngine>('local');
+  const [activeEngine, setActiveEngine] = useState<ActiveEmotionEngine>('local');
+  const [lastJevLatencyMs, setLastJevLatencyMs] = useState<number | null>(null);
+  // null = 아직 확인 중, true/false = 서버에 TYPESAFE_API_KEY가 설정돼 있는지
+  const [jevAvailable, setJevAvailable] = useState<boolean | null>(null);
+
+  // ── 뷰파인더 안내(너무 가까움/얼굴 없음) ──
+  const [framingHint, setFramingHint] = useState<FramingHint>('ok');
+  const framingHintRef = useRef<FramingHint>('ok');
+  const pendingHintRef = useRef<{ hint: FramingHint; since: number }>({ hint: 'ok', since: 0 });
 
   /**
    * 웹캠 스트림 켜기 (전면 'user' / 후면 'environment' 지원)
@@ -65,16 +120,37 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
         streamRef.current = null;
       }
 
+      // [모바일] 예전엔 640x480을 요청했는데, 일부 안드로이드 기기는 그 해상도를 맞추려고
+      // 센서 중앙을 디지털 크롭해서 화각이 좁아졌다(얼굴이 확대돼 보임). 모델 입력은 어차피
+      // 224px(로컬)/320px(Jev)로 줄이므로 더 높은 해상도를 받아도 손해가 없다.
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          width: { ideal: 640 },
-          height: { ideal: 480 },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
           facingMode: modeToUse,
         },
         audio: false,
       });
 
+      // 줌을 지원하는 기기(주로 안드로이드 Chrome)에서는 가장 넓은 화각으로 맞춘다.
+      // iOS Safari 등 미지원 환경에서는 조용히 무시한다.
+      try {
+        const track = stream.getVideoTracks()[0];
+        const caps = (track?.getCapabilities?.() ?? {}) as MediaTrackCapabilities & {
+          zoom?: { min?: number };
+        };
+        if (track && caps.zoom && typeof caps.zoom.min === 'number') {
+          await track.applyConstraints({
+            advanced: [{ zoom: caps.zoom.min } as unknown as MediaTrackConstraintSet],
+          });
+        }
+      } catch {
+        /* zoom 미지원 */
+      }
+
       streamRef.current = stream;
+      faceSearchStartedAtRef.current = Date.now();
+      lastFaceFoundAtRef.current = 0;
       setIsWebcamActive(true);
       setIsAnalyzing(true);
 
@@ -156,6 +232,11 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
     resetEMA();
     // 다음에 캠을 다시 켰을 때 이전 세션의 얼굴 위치를 그대로 재사용하지 않도록 초기화.
     lastFaceBoundsRef.current = null;
+    jevFailuresRef.current = 0;
+    jevFallbackUntilRef.current = 0;
+    framingHintRef.current = 'ok';
+    pendingHintRef.current = { hint: 'ok', since: 0 };
+    setFramingHint('ok');
   }, []);
 
   /**
@@ -192,6 +273,116 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
   );
 
   /**
+   * FaceMesh로 얼굴 위치를 갱신한다(약 700ms 간격, 비동기). 로컬/Jev 두 엔진이 공유한다.
+   */
+  const updateFaceBounds = useCallback((video: HTMLVideoElement) => {
+    // [중요] 화면 정중앙을 고정 비율로 자르는 방식은 앉은 위치/카메라 거리가
+    // 바뀔 때마다 얼굴이 크롭 밖으로 밀리거나 옷/배경이 너무 많이 섞여 예측이
+    // 계속 흔들렸다. 그래서 FaceMesh로 약 700ms 간격으로 실제 얼굴 위치를 찾아
+    // 그 위치 기준으로 정사각형 크롭을 계산한다.
+    const now = Date.now();
+    if (
+      faceMeshRef.current &&
+      !faceDetectInFlightRef.current &&
+      now - lastFaceDetectTimeRef.current > 700
+    ) {
+      lastFaceDetectTimeRef.current = now;
+      faceDetectInFlightRef.current = true;
+      detectFaceBounds(faceMeshRef.current, video)
+        .then((bounds) => {
+          // 이번 프레임에서 얼굴을 못 찾았어도 바로 폴백하지 않고 마지막으로
+          // 찾은 위치를 유지한다(순간적으로 고개를 돌리는 정도로 크롭이 확 튀지 않게).
+          if (bounds) {
+            lastFaceBoundsRef.current = bounds;
+            lastFaceFoundAtRef.current = Date.now();
+          }
+        })
+        .finally(() => {
+          faceDetectInFlightRef.current = false;
+        });
+    }
+  }, []);
+
+  /**
+   * 현재 프레임에서 모델 입력용 정사각형 크롭 영역을 계산한다. 로컬/Jev 공용.
+   */
+  const computeFaceCrop = useCallback((video: HTMLVideoElement): FaceCrop => {
+    // 웹캠 원본 프레임을 그대로 정사각형에 욱여넣으면 얼굴이 눌린 비율로 들어가면서
+    // 모델 예측이 크게 틀어진다. 반드시 정사각형으로 먼저 잘라낸 뒤 리사이즈한다.
+    const vw = video.videoWidth || 640;
+    const vh = video.videoHeight || 480;
+    const fullCropSize = Math.min(vw, vh);
+    const fullSx = (vw - fullCropSize) / 2;
+    const fullSy = (vh - fullCropSize) / 2;
+
+    const bounds = lastFaceBoundsRef.current;
+    if (bounds) {
+      const faceLeftPx = bounds.minX * vw;
+      const faceRightPx = bounds.maxX * vw;
+      const faceTopPx = bounds.minY * vh;
+      const faceBottomPx = bounds.maxY * vh;
+      const faceCxPx = (faceLeftPx + faceRightPx) / 2;
+      const faceCyPx = (faceTopPx + faceBottomPx) / 2;
+      const faceWidthPx = faceRightPx - faceLeftPx;
+      const faceHeightPx = faceBottomPx - faceTopPx;
+      // [중요] 코랩 학습 코드(moodV2.ipynb)를 직접 열어 실제 전처리를 확인해보니,
+      // 학습에 쓴 FER-2013 데이터셋 사진은 애초에 "얼굴만 꽉 차게" 이미 잘려있는
+      // 상태로 Resize((224,224))만 적용됐다 — 즉 모델은 얼굴 주변 여백이 거의 없는
+      // 이미지로 학습됐다. 랜드마크 윤곽이 이마 위/턱 아래를 살짝 덜 포함하는 경향은
+      // 있지만, 예전 1.6배는 그 보정치고는 너무 커서 학습 데이터보다 배경/옷/어깨가
+      // 훨씬 많이 섞여 들어갔다. 학습 데이터 분포에 더 가깝게 맞추기 위해 축소.
+      const rawSize = Math.max(faceWidthPx, faceHeightPx) * 1.25;
+      const clampedSize = Math.min(rawSize, fullCropSize);
+      let boxSx = faceCxPx - clampedSize / 2;
+      let boxSy = faceCyPx - clampedSize / 2;
+      boxSx = Math.max(0, Math.min(boxSx, vw - clampedSize));
+      boxSy = Math.max(0, Math.min(boxSy, vh - clampedSize));
+      return {
+        sx: boxSx,
+        sy: boxSy,
+        size: clampedSize,
+        // [모바일] 휴대폰을 얼굴 가까이 들면 크롭이 화면 짧은 변에 걸려 이마/턱이 잘린다.
+        tooClose: rawSize > fullCropSize,
+        fromFace: true,
+      };
+    }
+    // 폴백: 사용자가 보내준 실제 모델 입력 이미지로 검증했던 고정 비율 크롭
+    // (좌측 26.8%, 상단 8.9% 지점부터 가로/세로 52%만).
+    return {
+      sx: fullSx + fullCropSize * 0.268,
+      sy: fullSy + fullCropSize * 0.089,
+      size: fullCropSize * 0.52,
+      tooClose: false,
+      fromFace: false,
+    };
+  }, []);
+
+  /**
+   * 크롭 상태로 뷰파인더 안내 문구를 갱신한다. 같은 상태가 1초 이상 이어질 때만 바꾼다.
+   */
+  const updateFramingHint = useCallback((crop: FaceCrop) => {
+    const now = Date.now();
+    let next: FramingHint = 'ok';
+    if (crop.tooClose) {
+      next = 'tooClose';
+    } else if (faceMeshRef.current) {
+      // FaceMesh가 로드됐는데 일정 시간 얼굴을 못 찾은 경우만 noFace(로드 실패 시엔 안내하지 않음)
+      const lastSeen = lastFaceFoundAtRef.current || faceSearchStartedAtRef.current;
+      if (now - lastSeen > NO_FACE_AFTER_MS) next = 'noFace';
+    }
+
+    const pending = pendingHintRef.current;
+    if (pending.hint !== next) {
+      pendingHintRef.current = { hint: next, since: now };
+      return;
+    }
+    if (framingHintRef.current !== next && now - pending.since >= FRAMING_HINT_HOLD_MS) {
+      framingHintRef.current = next;
+      setFramingHint(next);
+    }
+  }, []);
+
+  /**
    * 실제 학습된 ONNX 모델(MobileNetV3)로 현재 비디오 프레임의 표정을 추론한다.
    */
   const runModelInference = useCallback(
@@ -209,90 +400,114 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) return;
 
-        // 웹캠 원본 프레임(보통 640x480, 4:3 비율)을 그대로 정사각형 224x224에
-        // 욱여넣으면 얼굴이 세로로 눌린 비율로 들어가면서 모델 예측이 크게 틀어진다.
-        // 반드시 프레임 정중앙을 정사각형으로 먼저 잘라낸 뒤(letterbox 없이) 리사이즈한다.
-        const vw = video.videoWidth || 640;
-        const vh = video.videoHeight || 480;
-        const fullCropSize = Math.min(vw, vh);
-        const fullSx = (vw - fullCropSize) / 2;
-        const fullSy = (vh - fullCropSize) / 2;
-
-        // [중요] 화면 정중앙을 고정 비율로 자르는 방식은 앉은 위치/카메라 거리가
-        // 바뀔 때마다 얼굴이 크롭 밖으로 밀리거나 옷/배경이 너무 많이 섞여 예측이
-        // 계속 흔들렸다. 그래서 이제 FaceMesh로 매 프레임(약 700ms 간격) 실제 얼굴
-        // 위치를 찾아 그 위치 기준으로 정사각형 크롭을 계산한다. 얼굴을 아직 못
-        // 찾았을 때(로딩 중/실패, 첫 프레임 등)만 예전에 실측 검증했던 고정 비율로 폴백한다.
-        const faceDetectNow = Date.now();
-        if (
-          faceMeshRef.current &&
-          !faceDetectInFlightRef.current &&
-          faceDetectNow - lastFaceDetectTimeRef.current > 700
-        ) {
-          lastFaceDetectTimeRef.current = faceDetectNow;
-          faceDetectInFlightRef.current = true;
-          detectFaceBounds(faceMeshRef.current, video)
-            .then((bounds) => {
-              // 이번 프레임에서 얼굴을 못 찾았어도 바로 폴백하지 않고 마지막으로
-              // 찾은 위치를 유지한다(순간적으로 고개를 돌리는 정도로 크롭이 확 튀지 않게).
-              if (bounds) {
-                lastFaceBoundsRef.current = bounds;
-              }
-            })
-            .finally(() => {
-              faceDetectInFlightRef.current = false;
-            });
-        }
-
-        let cropSize: number;
-        let sx: number;
-        let sy: number;
-        const bounds = lastFaceBoundsRef.current;
-        if (bounds) {
-          const faceLeftPx = bounds.minX * vw;
-          const faceRightPx = bounds.maxX * vw;
-          const faceTopPx = bounds.minY * vh;
-          const faceBottomPx = bounds.maxY * vh;
-          const faceCxPx = (faceLeftPx + faceRightPx) / 2;
-          const faceCyPx = (faceTopPx + faceBottomPx) / 2;
-          const faceWidthPx = faceRightPx - faceLeftPx;
-          const faceHeightPx = faceBottomPx - faceTopPx;
-          // [중요] 코랩 학습 코드(moodV2.ipynb)를 직접 열어 실제 전처리를 확인해보니,
-          // 학습에 쓴 FER-2013 데이터셋 사진은 애초에 "얼굴만 꽉 차게" 이미 잘려있는
-          // 상태로 Resize((224,224))만 적용됐다 — 즉 모델은 얼굴 주변 여백이 거의 없는
-          // 이미지로 학습됐다. 랜드마크 윤곽이 이마 위/턱 아래를 살짝 덜 포함하는 경향은
-          // 있지만, 예전 1.6배는 그 보정치고는 너무 커서 학습 데이터보다 배경/옷/어깨가
-          // 훨씬 많이 섞여 들어갔다. 학습 데이터 분포에 더 가깝게 맞추기 위해 축소.
-          const rawSize = Math.max(faceWidthPx, faceHeightPx) * 1.25;
-          const clampedSize = Math.min(rawSize, fullCropSize);
-          let boxSx = faceCxPx - clampedSize / 2;
-          let boxSy = faceCyPx - clampedSize / 2;
-          boxSx = Math.max(0, Math.min(boxSx, vw - clampedSize));
-          boxSy = Math.max(0, Math.min(boxSy, vh - clampedSize));
-          cropSize = clampedSize;
-          sx = boxSx;
-          sy = boxSy;
-        } else {
-          // 폴백: 사용자가 보내준 실제 모델 입력 이미지로 검증했던 고정 비율 크롭
-          // (좌측 26.8%, 상단 8.9% 지점부터 가로/세로 52%만).
-          cropSize = fullCropSize * 0.52;
-          sx = fullSx + fullCropSize * 0.268;
-          sy = fullSy + fullCropSize * 0.089;
-        }
-        ctx.drawImage(video, sx, sy, cropSize, cropSize, 0, 0, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE);
+        const crop = computeFaceCrop(video);
+        ctx.drawImage(video, crop.sx, crop.sy, crop.size, crop.size, 0, 0, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE);
         const imageData = ctx.getImageData(0, 0, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE);
 
         // 이 ONNX 모델은 그래프 안에 Softmax가 이미 포함돼 있어 출력이 이미 확률이다.
         // processRawLogits(softmax 재적용)를 쓰면 이중 softmax로 확신도가 뭉개져서
         // 웃고 있어도 neutral/sad로 잘못 나오는 문제가 생기므로 반드시 이 함수를 써야 한다.
         const modelProbs = await runEmotionModel(session, imageData);
+        // 추론 도중 Jev로 전환됐다면 이 결과는 버린다(두 모델 분포를 같은 EMA에 섞지 않기 위해).
+        if (activeEngineRef.current === 'jev') return;
         const result = processModelProbabilities(modelProbs);
         applyEmotionResult(result);
       } catch (e) {
         console.warn('ONNX 모델 추론 예외(다음 프레임은 휴리스틱으로 폴백):', e);
       }
     },
-    [applyEmotionResult]
+    [applyEmotionResult, computeFaceCrop]
+  );
+
+  /**
+   * Jev 호출 실패를 기록하고, 연속 실패가 쌓이면 일정 시간 로컬 모델로 폴백한다.
+   */
+  const recordJevFailure = useCallback(() => {
+    jevFailuresRef.current += 1;
+    if (jevFailuresRef.current >= JEV_MAX_CONSECUTIVE_FAILURES) {
+      jevFailuresRef.current = 0;
+      jevFallbackUntilRef.current = Date.now() + JEV_FALLBACK_MS;
+    }
+  }, []);
+
+  /**
+   * TypeSafe Jev(옵션 엔진)로 현재 얼굴 크롭의 표정을 추론한다.
+   * API 키는 서버 라우트(/api/jev-emotion)에만 있고, 여기서는 크롭 이미지만 보낸다.
+   */
+  const runJevInference = useCallback(
+    async (video: HTMLVideoElement) => {
+      if (!jevCanvasRef.current) {
+        jevCanvasRef.current = document.createElement('canvas');
+      }
+      const canvas = jevCanvasRef.current;
+      canvas.width = JEV_INPUT_SIZE;
+      canvas.height = JEV_INPUT_SIZE;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const crop = computeFaceCrop(video);
+      ctx.drawImage(video, crop.sx, crop.sy, crop.size, crop.size, 0, 0, JEV_INPUT_SIZE, JEV_INPUT_SIZE);
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', 0.9)
+      );
+      if (!blob) return;
+
+      const form = new FormData();
+      form.append('image', blob, 'face.jpg');
+
+      const t0 = performance.now();
+      let res: Response;
+      try {
+        res = await fetch('/api/jev-emotion', {
+          method: 'POST',
+          body: form,
+          signal: AbortSignal.timeout(JEV_CLIENT_TIMEOUT_MS),
+        });
+      } catch {
+        recordJevFailure(); // 네트워크 오류/타임아웃
+        return;
+      }
+
+      if (res.status === 503) {
+        // 서버에 키가 설정돼 있지 않다 → 이 세션 동안 Jev를 끄고 토글도 숨긴다.
+        jevDisabledRef.current = true;
+        setJevAvailable(false);
+        return;
+      }
+      if (!res.ok) {
+        recordJevFailure(); // 429(호출 제한), 502(업스트림 실패), 400 등
+        return;
+      }
+
+      let data: { probabilities?: number[]; faceVisible?: number };
+      try {
+        data = await res.json();
+      } catch {
+        recordJevFailure();
+        return;
+      }
+
+      // 응답이 오는 사이 엔진이 바뀌었거나 캠이 꺼졌다면 결과를 버린다.
+      if (engineRef.current !== 'jev' || !streamRef.current) return;
+
+      const probs = data.probabilities;
+      if (!Array.isArray(probs) || probs.length !== 7) {
+        recordJevFailure();
+        return;
+      }
+
+      jevFailuresRef.current = 0;
+      setLastJevLatencyMs(Math.round(performance.now() - t0));
+
+      // Jev가 얼굴이 안 보인다고 판단한 프레임은 EMA에 섞지 않는다.
+      if (typeof data.faceVisible === 'number' && data.faceVisible < JEV_MIN_FACE_VISIBLE) return;
+
+      // 서버가 CLASS_NAMES 순서의 확률(합 1)로 정규화해서 준다 → 이중 softmax 방지를 위해 반드시 이 함수.
+      const result = processModelProbabilities(probs);
+      applyEmotionResult(result);
+    },
+    [applyEmotionResult, computeFaceCrop, recordJevFailure]
   );
 
   /**
@@ -435,7 +650,39 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
     try {
       const modelReady = modelReadyRef.current && modelSessionRef.current;
 
-      if (modelReady) {
+      // 지금 프레임에서 실제로 쓸 엔진을 정한다.
+      const wantsJev = engineRef.current === 'jev' && !jevDisabledRef.current;
+      const nextActive: ActiveEmotionEngine = !wantsJev
+        ? 'local'
+        : Date.now() < jevFallbackUntilRef.current
+        ? 'fallback'
+        : 'jev';
+      if (nextActive !== activeEngineRef.current) {
+        // 서로 다른 모델의 확률 분포를 같은 EMA에 섞으면 값이 튀므로 엔진이 바뀔 때마다 리셋.
+        activeEngineRef.current = nextActive;
+        setActiveEngine(nextActive);
+        resetEMA();
+        lastInferenceTimeRef.current = 0;
+        lastJevRequestTimeRef.current = 0;
+      }
+
+      if (nextActive === 'jev' || modelReady) {
+        // 얼굴 위치 갱신과 거리 안내는 엔진과 무관하게 매 프레임 처리한다(추론 주기와 분리).
+        updateFaceBounds(video);
+        updateFramingHint(computeFaceCrop(video));
+      }
+
+      if (nextActive === 'jev') {
+        const now = performance.now();
+        // Jev 모드에서는 300ms 로컬 추론을 돌리지 않는다(두 분포를 섞지 않음).
+        if (!jevInFlightRef.current && now - lastJevRequestTimeRef.current > JEV_INTERVAL_MS) {
+          lastJevRequestTimeRef.current = now;
+          jevInFlightRef.current = true;
+          runJevInference(video).finally(() => {
+            jevInFlightRef.current = false;
+          });
+        }
+      } else if (modelReady) {
         const now = performance.now();
         // MobileNetV3 wasm 추론은 매 프레임(60fps) 돌리기엔 무거우므로 약 300ms 간격으로 제한.
         if (!isInferencingRef.current && now - lastInferenceTimeRef.current > 300) {
@@ -455,7 +702,15 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
     if (isAnalyzing) {
       animationFrameRef.current = requestAnimationFrame(analyzeFrame);
     }
-  }, [isAnalyzing, runModelInference, runHeuristicAnalysis]);
+  }, [
+    isAnalyzing,
+    runModelInference,
+    runJevInference,
+    runHeuristicAnalysis,
+    updateFaceBounds,
+    updateFramingHint,
+    computeFaceCrop,
+  ]);
 
   // 분석 루프 실행
   useEffect(() => {
@@ -468,6 +723,33 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
       }
     };
   }, [isAnalyzing, analyzeFrame]);
+
+  // 사용자가 엔진을 바꾸면 실패 카운트/폴백을 초기화한다(EMA 리셋은 분석 루프에서 처리).
+  useEffect(() => {
+    engineRef.current = engine;
+    jevFailuresRef.current = 0;
+    jevFallbackUntilRef.current = 0;
+  }, [engine]);
+
+  // 서버에 TYPESAFE_API_KEY가 있는지 확인(키가 없으면 503 → 토글을 숨긴다). TypeSafe는 호출하지 않는다.
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/jev-emotion', { method: 'GET', cache: 'no-store' })
+      .then((res) => {
+        if (cancelled) return;
+        const ok = res.ok;
+        if (!ok) jevDisabledRef.current = true;
+        setJevAvailable(ok);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        jevDisabledRef.current = true;
+        setJevAvailable(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // 비디오 태그가 마운트될 때 스트림 바인딩 보장
   useEffect(() => {
@@ -520,5 +802,9 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
     isModelActive,
     modelLoadError,
     retryLoadModel,
+    activeEngine,
+    lastJevLatencyMs,
+    jevAvailable,
+    framingHint,
   };
 }
