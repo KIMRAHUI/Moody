@@ -4,14 +4,14 @@
 > 웹캠 실시간 표정 감지 기반 음원 추천 플레이어
 
 Moody는 웹캠으로 표정을 읽어 지금 기분에 맞는 음악을 틀어 주는 웹 플레이어입니다.
-표정을 7가지 감정(happy, sad, angry, neutral, surprise, fear, disgust)으로 분류하는 모델을 직접 학습해 ONNX로 변환했고, 추론은 서버가 아니라 사용자의 브라우저 안에서 실행됩니다. 조명이 나쁠 때를 위해 외부 판단 모델(TypeSafe Jev)을 사용자가 고르는 실험 옵션으로 붙였습니다.
+표정을 7가지 감정(happy, sad, angry, neutral, surprise, fear, disgust)으로 분류하는 모델을 직접 학습해 ONNX로 변환했고, 추론은 서버가 아니라 사용자의 브라우저 안에서 실행됩니다. 여기에 조명이 나쁘거나 미세한 표정을 위해 외부 판단 모델(TypeSafe Jev)을 사용자가 고르는 옵션으로 붙였고, 화면에서는 기기 내 모델을 **Beta**, 외부 모델을 **Moody**로 표시합니다.
 
 | 항목 | 내용 |
 |---|---|
 | 배포 주소 | https://moody-blond-seven.vercel.app |
 | 형태 | 개인 프로젝트 (기획, 모델 학습, 프런트엔드, DB, 배포) |
 | 기간 | 2026.08 – 2026.10 |
-| 핵심 기술 | PyTorch, ONNX Runtime Web, MediaPipe FaceMesh, Next.js 14, Supabase |
+| 핵심 기술 | PyTorch, ONNX Runtime Web, MediaPipe FaceMesh, Next.js 14, Supabase, TypeSafe Jev (옵션) |
 | 이전 이름 | MoodTurntable. 개발 중 Moody로 변경했으며, W&B 프로젝트와 모델 폴더 이름에는 이전 이름이 남아 있습니다. |
 
 ## 한눈에 보기
@@ -23,7 +23,8 @@ Moody는 웹캠으로 표정을 읽어 지금 기분에 맞는 음악을 틀어 
 | 배포 모델 크기 | 5.82 MB (양자화본 1.56 MB) |
 | 추론 위치 | 브라우저 (WebAssembly), 서버 GPU 없음 |
 | 추론 주기 | 표정 분류 약 300 ms, 얼굴 탐지 약 700 ms |
-| 서버로 전송되는 영상 | 기본 모드에서는 없음. JEV 옵션을 직접 켠 경우에만 얼굴 크롭(320px)을 약 1.5초마다 전송 |
+| 서버로 전송되는 영상 | 기본(Beta) 모드에서는 없음. 사용자가 동의하고 Moody 모드를 켠 경우에만 얼굴 크롭(320px)을 약 1.5초마다 전송 |
+| 조명 변화 강건성 (같은 얼굴 7명 × 조명 4조건) | 예측이 바뀐 얼굴: Beta 3명, Moody 0명 |
 
 ## 주요 기능
 
@@ -33,6 +34,8 @@ Moody는 웹캠으로 표정을 읽어 지금 기분에 맞는 음악을 틀어 
 | 3곡 단위 재탐지 | 표정이 바뀔 때마다 곡을 갈아 끼우지 않고, 3곡을 다 들은 시점의 표정으로만 다음 추천을 갱신합니다. |
 | 아티스트 다채율 믹스 | 특정 가수의 곡이 도배되지 않도록 가수당 최대 1곡 제한 필터를 적용하여 다채로운 6명의 아티스트 곡으로 플레이리스트를 구성합니다. |
 | 보조 질문 | 캠만으로 판단하기 어려운 경우를 위해 객관식 질문 3개의 답을 캠 결과와 55:45로 합산합니다. |
+| 분석 모델 선택 (Beta / Moody) | 기본은 브라우저 안에서 도는 Beta 모델입니다. 사용자가 외부 전송에 동의하면 Moody 모드로 전환해 조명 변화에 강한 외부 판단 모델로 분석하고, 연결이 불안정하면 자동으로 Beta로 돌아갑니다. |
+| 모바일 카메라 대응 | 미리보기를 실제 영상 비율(세로/가로)에 맞추고, 지원 기기에서는 가장 넓은 화각을 사용하며, 얼굴이 너무 가까우면 거리 안내를 띄웁니다. |
 | 턴테이블 플레이어 | LP 회전 애니메이션, 셔플·반복, 탭을 옮겨도 끊기지 않는 재생과 미니 플레이어를 제공합니다. |
 | 음원 검색 & 실시간 차트 | iTunes 30초 미리듣기 기반 검색, 한글 초성 검색(예: `ㄴㅈㅅ`), 실시간 인기 음원 랭킹 TOP 10 보기를 지원합니다. |
 | 내 플레이리스트 · 둘러보기 | 플레이리스트 저장, 공개 여부 설정, 좋아요·스크랩 수 기준 정렬을 지원합니다. |
@@ -42,14 +45,14 @@ Moody는 웹캠으로 표정을 읽어 지금 기분에 맞는 음악을 틀어 
 
 ## 시스템 구조
 
-표정 인식은 전부 브라우저에서 끝납니다. 브라우저는 Supabase 공개 키로 **조회만** 하고, 데이터 쓰기와 관리자 작업은 모두 서버 Route Handler가 서명된 세션 쿠키로 요청자를 확인한 뒤 서버 전용 키로 처리합니다.
+기본(Beta) 모드의 표정 인식은 전부 브라우저에서 끝납니다. Moody 모드에서만 얼굴 크롭이 서버 라우트를 거쳐 외부 모델로 전달되고, 결과 확률은 같은 스무딩·합산 단계로 들어갑니다. 브라우저는 Supabase 공개 키로 **조회만** 하고, 데이터 쓰기와 관리자 작업은 모두 서버 Route Handler가 서명된 세션 쿠키로 요청자를 확인한 뒤 서버 전용 키로 처리합니다.
 
 ```mermaid
 flowchart TD
     subgraph Browser["브라우저"]
         Cam["웹캠 프레임"] --> FM["MediaPipe FaceMesh<br/>얼굴 위치 탐지"]
         FM --> Crop["얼굴 기준 정사각형 크롭<br/>224x224, ImageNet 정규화"]
-        Crop --> ORT["ONNX Runtime Web (WASM)<br/>MobileNetV3-Small"]
+        Crop -->|"Beta (기본)"| ORT["ONNX Runtime Web (WASM)<br/>MobileNetV3-Small"]
         ORT --> EMA["EMA 스무딩"]
         Quiz["보조 질문 3개"] --> Blend
         EMA --> Blend["캠 55 : 질문 45 합산"]
@@ -58,6 +61,7 @@ flowchart TD
     end
 
     subgraph Server["Vercel (Next.js Route Handlers)"]
+        JevAPI["/api/jev-emotion<br/>키 보관 · IP당 분당 40회"]
         Search["/api/search-tracks"]
         Comment["/api/generate-comment"]
         OAuth["/api/v1/auth/kakao/callback<br/>/api/v1/auth/naver/callback"]
@@ -65,6 +69,9 @@ flowchart TD
         Admin["/api/admin/*<br/>관리자 쿠키 확인"]
     end
 
+    Crop -->|"Moody (동의 시)<br/>320px JPEG, 1.5초"| JevAPI
+    JevAPI -->|"얼굴 크롭"| Jev["TypeSafe Jev"]
+    JevAPI -->|"7감정 확률"| EMA
     Mood --> Search
     Search --> iTunes["iTunes Search API"]
     Mood --> Comment
@@ -149,32 +156,86 @@ Valence와 Energy는 감정 확률의 가중합입니다.
 | sad | -0.7 | 0.1 |
 | angry | -0.8 | 0.9 |
 
-### 옵션 모델: TypeSafe Jev (실험)
+### 옵션 모델: Moody 모드 (TypeSafe Jev)
 
-로컬 모델(FER-2013, MobileNetV3)은 무료이고 오프라인으로 동작하지만 조명 변화와 sad, neutral 같은 미세 표정에 약합니다. 그래서 외부 판단 모델인 TypeSafe Jev를 **사용자가 선택하는 옵션**으로 추가했습니다. 기본값은 로컬 모델입니다. 화면에서는 외부 업체명을 드러내지 않고 로컬 모델을 **Beta**, 외부 모델을 **Moody** 탭으로 표시합니다.
+로컬 모델(FER-2013, MobileNetV3)은 무료이고 오프라인으로 동작하지만, 조명 변화와 sad·neutral 같은 미세 표정에 약합니다. 그래서 외부 판단 모델인 TypeSafe Jev를 **사용자가 선택하는 옵션**으로 추가했습니다. 기본값은 로컬 모델이고, 화면에서는 외부 업체명을 드러내지 않고 로컬 모델을 **Beta**, 외부 모델을 **Moody** 탭으로 표시합니다.
 
 | 항목 | 처리 |
 |---|---|
-| 입력 | 로컬 모델과 같은 1.25배 얼굴 크롭을 320x320 JPEG로 전송 (Jev는 280px 미만 거절) |
+| 입력 | Beta와 같은 1.25배 얼굴 크롭을 320x320 JPEG로 전송 (Jev는 280px 미만 이미지를 거절) |
 | 주기 | 약 1.5초 간격, 응답 대기 중에는 새 요청을 보내지 않음 |
-| 키 관리 | `TYPESAFE_API_KEY`는 서버 라우트 `/api/jev-emotion`에서만 사용. 클라이언트는 TypeSafe를 직접 호출하지 않음 |
-| 출력 | 7감정 확률(로컬 모델과 같은 순서) → 같은 EMA, 블렌딩, Valence/Energy 계산을 그대로 사용 |
-| 폴백 | 연속 2회 실패(429, 502, 타임아웃)하면 30초 동안 로컬 모델로 전환 후 재시도. 서버에 키가 없으면 토글을 숨김 |
-| 안전장치 | 엔진 전환 시 EMA 초기화, 분당 40회 호출 제한, 첫 사용 시 외부 전송 동의, 이미지 미저장 |
+| 키 관리 | `TYPESAFE_API_KEY`는 서버 라우트 `/api/jev-emotion`에서만 사용. 브라우저는 TypeSafe를 직접 호출하지 않음 |
+| 출력 | 7감정 확률(로컬 모델과 같은 순서) → 같은 EMA, 보조 질문 합산, Valence/Energy 계산을 그대로 사용 |
+| 폴백 | 연속 2회 실패(429, 502, 타임아웃)하면 30초 동안 Beta로 전환 후 재시도. 서버에 키가 없으면 Moody 탭을 숨김 |
+| 안전장치 | 엔진 전환 시 EMA 초기화, IP당 분당 40회 호출 제한, 첫 사용 시 외부 전송 동의, 이미지 미저장, 업스트림 응답 본문 미노출 |
+| 비용 · 지연 | 320px 크롭 1장 약 800 토큰(호출 1회 약 0.05원). 응답은 로컬 테스트 약 200 ms, 배포 환경 약 460 ms |
 
-같은 얼굴 크롭으로 두 모델을 비교했습니다.
+### 비교 실험: Beta vs Moody
 
-| 같은 얼굴 크롭 35장 (7명 × 조명 5조건) | 로컬 ONNX | Jev |
+Moody 모드를 붙이기 전에 "조명이 나쁠 때 정말 덜 흔들리는가"를 먼저 확인했습니다.
+
+**방법**
+
+- 감정별 표정 사진 7장(face-api.js 오픈소스 예제, 감정당 1명)을 조명 조건 5가지로 변형해 35장을 만들었습니다.
+- 앱과 같은 방식으로 얼굴을 1.25배 정사각형으로 크롭해 두 모델에 **같은 이미지**를 넣었습니다. 조명 변형에는 원본에서 찾은 크롭 위치를 그대로 써서, 얼굴 검출 차이 없이 모델 차이만 보이게 했습니다.
+- 로컬 모델은 앱과 같은 전처리(224px, ImageNet 정규화, Softmax 포함 출력)로 실행했습니다.
+
+| 조건 | 만든 방법 | 흉내 낸 상황 |
 |---|---|---|
-| 정답 수 | 17/35 | 25/35 |
-| 조명만 바꿨을 때 예측이 바뀐 얼굴 | 7명 중 3명 | 7명 중 0명 |
-| 강한 감정 | angry, happy, surprise | angry, happy, neutral, sad, surprise |
-| 응답 지연 | 브라우저 내 추론 | 약 200 ms |
+| original | 원본 | 기준 |
+| dark | 밝기 35% + 약한 블러 | 어두운 방 |
+| backlight | 얼굴 쪽은 40%, 가장자리는 160% 밝기 | 창문을 등진 역광 |
+| lowcontrast | 대비 45% | 뿌연 화면, 형광등 |
+| fer48 | 48px 흑백으로 줄였다가 다시 확대 | FER-2013 학습 데이터 형태 |
 
-- 조명(어둠, 역광, 저대비)은 원본 사진을 합성 변형해 만들었습니다.
-- 서로 다른 얼굴이 7명뿐이라 일반적인 정확도로 해석할 수 없습니다. 이 실험에서 확인한 것은 "같은 얼굴에서 조명만 바꿨을 때 Jev의 결과는 그대로였고 로컬 모델은 흔들렸다"는 점입니다.
-- 48px 흑백(FER-2013 형태) 입력에서는 오히려 로컬 모델이 유리했습니다. 그래서 Jev에는 320px 크롭을 보냅니다.
-- Jev 이미지 입력은 TypeSafe 문서상 실험 기능이라 기본값이 아닌 옵션으로 격리했습니다.
+**조건별 결과**
+
+| 조건 | Beta 정답 | Beta 정답 평균확률 | Moody 정답 | Moody 정답 평균확률 |
+|---|---|---|---|---|
+| original | 3/7 | 42.0% | 5/7 | 74.4% |
+| dark | 4/7 | 48.7% | 5/7 | 75.7% |
+| backlight | 3/7 | 40.0% | 5/7 | 74.4% |
+| lowcontrast | 3/7 | 42.2% | 5/7 | 73.6% |
+| fer48 | 4/7 | 52.7% | 5/7 | 53.0% |
+| **합계** | **17/35** | | **25/35** | |
+
+**감정별 결과 (5개 조건 합계)**
+
+| 감정 | Beta | Moody |
+|---|---|---|
+| angry | 5/5 | 5/5 |
+| happy | 5/5 | 5/5 |
+| surprise | 5/5 | 5/5 |
+| neutral | 0/5 | 5/5 |
+| sad | 0/5 (모두 fear로 예측) | 5/5 |
+| fear | 2/5 | 0/5 (모두 surprise로 예측) |
+| disgust | 0/5 | 0/5 (sad로 예측) |
+
+**조명만 바꿨을 때의 예측 (original, dark, backlight, lowcontrast)**
+
+| 얼굴 | Beta 예측 | Moody 예측 |
+|---|---|---|
+| neutral | fear, angry, angry, happy | neutral × 4 |
+| fear | sad, fear, sad, angry | surprise × 4 |
+| disgust | happy, neutral, neutral, neutral | sad × 4 |
+| sad | fear × 4 | sad × 4 |
+
+**해석**
+
+- Moody는 조명 4조건에서 정답 수와 확률이 사실상 같았고, 틀릴 때도 **항상 같은 답으로** 틀렸습니다. 오류의 원인이 조명이 아니라 fear↔surprise처럼 사람도 헷갈리는 표정 조합이라는 뜻입니다.
+- Beta는 같은 neutral 얼굴을 조명에 따라 fear, angry, happy로 바꿔 봤습니다. sad를 fear로 보는 약점은 위 F1 결과와도 일치합니다.
+- 48px 흑백 입력에서는 Beta가 가장 잘했고 Moody의 확신도는 크게 떨어졌습니다. 학습 데이터와 같은 형태라 Beta에 유리한 조건이며, 그래서 Moody에는 320px 크롭을 보냅니다.
+- 두 모델의 강점이 달라 기본은 Beta, 필요할 때 Moody를 고르는 **옵션 구조**로 결정했습니다.
+- 배포 후 실제 웹캠에서도 같은 무표정을 Beta는 fear로, Moody는 neutral로 인식하는 것을 확인했습니다(1명 관찰).
+
+**한계**
+
+- 서로 다른 얼굴이 7명(감정당 1명)뿐이라 35장은 독립 표본이 아니며, 정답 수를 일반적인 정확도로 해석할 수 없습니다. 이 실험에서 말할 수 있는 것은 "같은 얼굴에서 조명만 바꿨을 때 Moody의 결과는 그대로였고 Beta는 흔들렸다"까지입니다.
+- 연출된 과장 표정이고, 조명은 합성 변형이라 실제 저조도 노이즈를 반영하지 못합니다. 안경 조건도 없습니다.
+- 실험의 얼굴 검출은 FaceMesh 대신 OpenCV 검출기로 근사했습니다.
+- Jev의 이미지 입력은 TypeSafe 문서상 실험 기능이라 버전에 따라 결과가 달라질 수 있습니다.
+
+비교에 쓴 호출 스크립트는 `scripts/jev-ping.mjs`(연결 확인), `scripts/jev-image.mjs`(이미지 폴더 일괄 평가, 조건별·정답별 집계)입니다. 테스트 사진은 저작권 문제로 저장소에 포함하지 않았습니다.
 
 ## 감정에서 음악으로
 
@@ -209,6 +270,10 @@ Valence와 Energy는 감정 확률의 가중합입니다.
 | 동시에 누르면 좋아요 수가 누락됨 | 값을 읽어 1을 더해 다시 쓰는 구조 | 좋아요 행을 추가·삭제한 뒤 행 개수를 다시 세어 반영 |
 | 관리자 PIN이 클라이언트 번들에 노출됨 | `NEXT_PUBLIC_` 환경 변수를 클라이언트에서 비교 | 서버 Route Handler에서만 비교하고 결과만 반환 |
 | 누구나 다른 사람의 데이터를 수정 · 삭제할 수 있었음 | 브라우저가 공개 키로 DB에 직접 쓰고, 요청자도 브라우저가 보낸 회원 ID로 판단. RLS 정책도 전부 허용 | 쓰기 · 관리자 작업을 서버 Route Handler로 이전. HMAC 서명 · 만료 시각을 담은 httpOnly 세션 쿠키로 요청자를 확인하고 서버에서 소유자를 비교. RLS는 공개 키에 조회만 허용 |
+| 휴대폰에서 얼굴이 확대돼 보임 | 미리보기가 16:9 가로 상자에 `object-cover`라, 휴대폰 세로 영상은 세로 방향으로 약 42%만 보임. 640x480 요청 시 일부 기기는 센서 중앙을 잘라 화각도 좁아짐 | 미리보기 상자를 실제 영상 비율에 맞추고, 1280x720 요청과 지원 기기 최소 줌 적용. 너무 가까우면 거리 안내 표시 |
+| 무표정이 조명에 따라 fear · angry로 분류됨 | 저해상도 흑백 데이터로 학습한 로컬 모델이 조명 변화와 미세 표정에 약함 | 비교 실험으로 확인한 뒤, 조명 변화에 강한 외부 모델을 사용자가 고르는 Moody 모드로 추가 |
+| 외부 모델이 224px 크롭을 거절 | Jev는 가로·세로 280px 미만 이미지를 받지 않음 | 같은 크롭을 Moody용으로는 320px로 따로 만들어 전송 |
+| 배포 직후 Moody 모드가 바로 연결 불가로 전환 | Vercel 환경 변수의 키 값이 잘못 입력됨. 탭 노출은 키 존재 여부만 확인해 탭은 보였음 | 서버가 업스트림 상태 코드(401)를 응답에 남기도록 해 둔 덕분에 Network 탭에서 바로 원인 확인. 키를 다시 입력하고 재배포 |
 | 공개 키로 소셜 회원번호를 조회할 수 있었음 | `mood_profiles`의 모든 컬럼에 조회 권한이 열려 있음 | 컬럼 단위 권한으로 `provider_user_id`를 공개 키 조회에서 제외 |
 
 ## 기술 스택
@@ -221,7 +286,7 @@ Valence와 Energy는 감정 확률의 가중합입니다.
 | 프런트엔드 | Next.js 14 (App Router), React 18, TypeScript 5 |
 | 스타일 | Tailwind CSS, Framer Motion, Lucide Icons |
 | 데이터 | Supabase (PostgreSQL, Realtime) |
-| 외부 API | iTunes Search API, Kakao·Naver OAuth |
+| 외부 API | iTunes Search API, Kakao·Naver OAuth, TypeSafe Jev (Moody 모드, 이미지 기반 감정 판단) |
 | 배포 | Vercel |
 
 ## 서버 API
@@ -230,7 +295,7 @@ Valence와 Energy는 감정 확률의 가중합입니다.
 |---|---|---|
 | `/api/search-tracks` | GET | iTunes 검색 프록시. 초성 검색 처리, `limit`을 1~25로 제한 |
 | `/api/generate-comment` | POST | 감정과 닉네임으로 플레이리스트 코멘트 생성 |
-| `/api/jev-emotion` | GET, POST | GET은 Jev 사용 가능 여부 확인, POST는 얼굴 크롭을 TypeSafe Jev로 보내 7감정 확률 반환 (분당 40회 제한) |
+| `/api/jev-emotion` | GET · POST | GET은 Moody 모드 사용 가능 여부(키 설정) 확인, POST는 얼굴 크롭을 TypeSafe Jev로 보내 7감정 확률 반환 (IP당 분당 40회 제한) |
 | `/api/v1/auth/kakao/callback` | GET | 카카오 인가 코드 토큰 교환, 회원 식별 후 서명된 httpOnly 세션 쿠키(30일) 발급 |
 | `/api/v1/auth/naver/callback` | GET | 네이버 인가 코드 토큰 교환, 회원 식별 후 서명된 httpOnly 세션 쿠키(30일) 발급 |
 | `/api/v1/auth/logout` | POST | 인증 쿠키 삭제 |
@@ -264,12 +329,13 @@ Valence와 Energy는 감정 확률의 가중합입니다.
 Moody
 ├── public/
 │   └── model/                  배포용 ONNX 모델과 ONNX Runtime WASM
+├── scripts/                    Moody 모드(TypeSafe Jev) 연결 확인 · 이미지 비교 스크립트
 └── src/
     ├── app/                    Next.js App Router
     │   ├── page.tsx            메인 (홈, 둘러보기, 내 플레이리스트, 그룹)
     │   ├── admin/              관리자 페이지
     │   ├── group/[code]/       그룹 초대 링크
-    │   └── api/                Route Handlers (검색, 코멘트, OAuth 토큰 교환)
+    │   └── api/                Route Handlers (검색, 코멘트, OAuth, 쓰기 · 관리자 API, 감정 분석 프록시)
     ├── components/
     │   ├── cam/                웹캠 뷰파인더와 보조 질문 (ViewfinderModal)
     │   ├── turntable/          턴테이블 플레이어 (RetroTurntable)
@@ -282,7 +348,7 @@ Moody
     │   └── common/             공용 모달, 신고, 로딩 표시
     ├── context/                전역 로딩 상태 (LoadingContext)
     └── lib/
-        ├── cv/                 얼굴 탐지, ONNX 추론, 감정 합산
+        ├── cv/                 얼굴 탐지, ONNX 추론, Beta/Moody 엔진 전환, 감정 합산
         ├── music/              iTunes 어댑터, 초성 검색, 인기 아티스트 데이터
         ├── auth/               로그인 처리
         └── supabase/services/  playlist, group, user, admin 서비스
@@ -329,14 +395,21 @@ npm run dev
 
 브라우저에서 `http://localhost:3000`으로 접속합니다. 웹캠을 쓰려면 카메라 권한을 허용해야 합니다.
 
+Moody 모드 연결을 따로 확인하려면 `.env.local`에 `TYPESAFE_API_KEY`를 넣고 아래를 실행합니다(Node.js 20.6 이상).
+
+```bash
+node --env-file=.env.local scripts/jev-ping.mjs                 # 텍스트 한 문장으로 연결 확인
+node --env-file=.env.local scripts/jev-image.mjs <이미지 폴더>   # 파일명 규칙: <정답감정>__<조건>.jpg
+```
+
 ## 한계와 다음 단계
 
 - 모델 정확도는 FER-2013에서 흔히 보고되는 60%대 후반 수준입니다. 저해상도 흑백 데이터로 학습해 실제 컬러 웹캠 환경과 차이가 있고, fear·sad·angry가 특히 약합니다. 웹캠 이미지 추가, 데이터 증강, 혼동 행렬 기반 재학습이 다음 과제입니다.
 - 양자화 모델(1.56 MB)은 만들어 두었지만 배포에는 FP32 모델을 쓰고 있습니다. 브라우저에서 정확도 차이를 확인한 뒤 교체할 계획입니다.
+- Moody 모드는 외부 서비스에 의존합니다. 이미지 입력이 공급자 문서상 실험 기능이고, 호출 제한은 서버 인스턴스별 메모리 방식이라 엄격한 전역 제한이 아닙니다. 비교 실험도 얼굴 7명 규모라, 직접 촬영한 웹캠 이미지(여러 사람, 안경, 실제 저조도)로 다시 검증하는 것이 다음 과제입니다.
 - 로그인은 카카오 · 네이버만 지원하고, 게스트 모드는 DB에 저장되지 않는 임시 계정이라 플레이리스트 저장 · 좋아요를 쓸 수 없습니다.
 - 플레이리스트 코멘트는 현재 감정별 템플릿 문장으로 제공합니다. CV가 추론한 감정 수치를 LLM 프롬프트로 넘겨 문장을 생성하는 연동은 인터페이스만 준비된 상태입니다.
 
 ## 라이선스
 
 © 2026 Moody. All rights reserved.
-```
