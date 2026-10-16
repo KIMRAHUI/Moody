@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { setAdminCookie } from '@/lib/auth/session';
 
 export async function POST(request: NextRequest) {
   try {
@@ -13,7 +14,10 @@ export async function POST(request: NextRequest) {
     }
 
     if (pin && typeof pin === 'string' && pin.trim() === adminPin.trim()) {
-      return NextResponse.json({ success: true });
+      const response = NextResponse.json({ success: true });
+      // 2시간 유효한 서명된 httpOnly 관리자 쿠키 발급
+      setAdminCookie(response);
+      return response;
     }
 
     return NextResponse.json(
@@ -27,3 +31,4 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+

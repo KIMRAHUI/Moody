@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase/client';
+import { supabaseServer } from '@/lib/supabase/server';
+import { setSessionCookie } from '@/lib/auth/session';
 
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
@@ -67,10 +68,10 @@ export async function GET(request: NextRequest) {
       }
 
       if (kakaoUserId) {
-        // 3. Supabase DB에서 provider_user_id로 기존 프로필 조회
-        const { data: existingProfile, error: selectError } = await supabase
+        // 3. Supabase DB에서 provider_user_id로 기존 프로필 조회 (서버 전용 클라이언트 사용)
+        const { data: existingProfile, error: selectError } = await supabaseServer
           .from('mood_profiles')
-          .select('*')
+          .select('id, auth_provider, nickname')
           .eq('auth_provider', 'kakao')
           .eq('provider_user_id', String(kakaoUserId))
           .maybeSingle();
@@ -88,7 +89,7 @@ export async function GET(request: NextRequest) {
           const defaultNick = `카카오 리스너_${randomSuffix}`;
           const avatarSeed = crypto.randomUUID().substring(0, 8);
 
-          const { data: newProfile, error: insertError } = await supabase
+          const { data: newProfile, error: insertError } = await supabaseServer
             .from('mood_profiles')
             .insert([
               {
@@ -100,21 +101,24 @@ export async function GET(request: NextRequest) {
                 nickname_status: 'NORMAL',
               },
             ])
-            .select()
+            .select('id')
             .single();
 
           if (insertError || !newProfile) {
             console.error('[kakao-callback] profile insert failed', insertError?.code, insertError?.message);
           }
 
-          // 저장에 실패하면 존재하지 않는 ID를 넘기지 않는다.
           targetId = newProfile?.id;
         }
 
         if (targetId) {
-          // 로그인 직후 한 번만 쓰는 전달용 값: URL 파라미터 + 수명 5분짜리 쿠키
           const redirectUrl = new URL(`/?login_provider=kakao&profile_id=${targetId}`, request.url);
           const response = NextResponse.redirect(redirectUrl);
+
+          // 1. 보안 인증용 서명된 httpOnly 세션 쿠키 발급 (30일, 권한 판단용)
+          setSessionCookie(response, targetId);
+
+          // 2. 화면 초기화용 임시 쿠키 (5분, 권한 판단에는 사용하지 않음)
           response.cookies.set('mood_oauth_profile_id', targetId, {
             httpOnly: false,
             secure: process.env.NODE_ENV === 'production',
@@ -131,9 +135,9 @@ export async function GET(request: NextRequest) {
     console.error('Kakao OAuth callback error:', err);
   }
 
-  // 계정을 확인하지 못한 경우: 이전 로그인의 쿠키가 남아 다른 계정으로 들어가지 않도록
-  // 쿠키를 지우고, 클라이언트에 실패를 알린다.
+  // 계정 확인 실패 시 기존 인증 쿠키 삭제
   const failure = NextResponse.redirect(new URL('/?login_provider=kakao&login_error=1', request.url));
+  failure.cookies.delete('mood_session');
   failure.cookies.delete('mood_oauth_profile_id');
   return failure;
 }

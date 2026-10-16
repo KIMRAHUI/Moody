@@ -2,7 +2,7 @@ import { supabase } from '../client';
 import { EmotionLabel, Playlist, Track } from '../../music/types';
 
 /**
- * 둘러보기 (Explore) 공개 플레이리스트 목록 조회 (랭킹순 / 최신순)
+ * 둘러보기 (Explore) 공개 플레이리스트 목록 조회 (랭킹순 / 최신순 - 브라우저 조회 전용)
  */
 export async function fetchExplorePlaylists(
   moodFilter?: EmotionLabel | 'all',
@@ -79,71 +79,52 @@ export async function fetchExplorePlaylists(
 }
 
 /**
- * 플레이리스트 좋아요 (하트 ❤️) 토글 함수
+ * 플레이리스트 좋아요 (하트 ❤️) 토글 함수 (서버 API 호출)
  */
-export async function toggleLikePlaylist(profileId: string, playlistId: string): Promise<boolean> {
-  const { data: existingLike } = await supabase
-    .from('mood_playlist_likes')
-    .select('id')
-    .eq('profile_id', profileId)
-    .eq('playlist_id', playlistId)
-    .single();
-
-  let isLiked = false;
-  if (existingLike) {
-    await supabase.from('mood_playlist_likes').delete().eq('id', existingLike.id);
-    isLiked = false;
-  } else {
-    await supabase.from('mood_playlist_likes').insert([{ profile_id: profileId, playlist_id: playlistId }]);
-    isLiked = true;
+export async function toggleLikePlaylist(_profileId: string, playlistId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/playlists/${playlistId}/like`, {
+      method: 'POST',
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      console.error('toggleLikePlaylist API error:', json.error);
+      return false;
+    }
+    return !!json.isLiked;
+  } catch (err) {
+    console.error('toggleLikePlaylist network error:', err);
+    return false;
   }
-
-  const { count } = await supabase
-    .from('mood_playlist_likes')
-    .select('id', { count: 'exact', head: true })
-    .eq('playlist_id', playlistId);
-
-  await supabase
-    .from('mood_playlists')
-    .update({ like_count: count || 0 })
-    .eq('id', playlistId);
-
-  return isLiked;
 }
 
 /**
- * 플레이리스트 내 보관함으로 스크랩 / 담기
+ * 플레이리스트 내 보관함으로 스크랩 / 담기 (서버 API 호출)
  */
-export async function savePlaylistToLibrary(profileId: string, playlistId: string, sectionType: string = 'scraped'): Promise<boolean> {
-  const { error } = await supabase.from('mood_user_saved_playlists').insert([
-    {
-      profile_id: profileId,
-      playlist_id: playlistId,
-      section_type: sectionType,
-    },
-  ]);
-
-  if (!error) {
-    const { count } = await supabase
-      .from('mood_user_saved_playlists')
-      .select('id', { count: 'exact', head: true })
-      .eq('playlist_id', playlistId);
-
-    await supabase
-      .from('mood_playlists')
-      .update({ saved_count: count || 0 })
-      .eq('id', playlistId);
-
+export async function savePlaylistToLibrary(_profileId: string, playlistId: string, sectionType: string = 'scraped'): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/playlists/${playlistId}/save`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sectionType }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      console.error('savePlaylistToLibrary API error:', json.error);
+      return false;
+    }
     return true;
+  } catch (err) {
+    console.error('savePlaylistToLibrary network error:', err);
+    return false;
   }
-  return false;
 }
 
 /**
- * 플레이리스트 + 트랙 + 보관함 연동 통합 DB 저장
+ * 플레이리스트 + 트랙 + 보관함 연동 통합 DB 저장 (서버 API 호출)
  */
 export async function createPlaylistWithTracks(params: {
-  ownerId: string;
+  ownerId?: string;
   title: string;
   category?: string;
   moodTag?: EmotionLabel;
@@ -151,111 +132,26 @@ export async function createPlaylistWithTracks(params: {
   isGroup?: boolean;
   tracks?: Track[];
 }): Promise<Playlist | null> {
-  const {
-    ownerId,
-    title,
-    category = '일반',
-    moodTag = 'neutral',
-    isPublic = true,
-    isGroup = false,
-    tracks = [],
-  } = params;
-
   try {
-    const { data: newPlaylist, error: plErr } = await supabase
-      .from('mood_playlists')
-      .insert([
-        {
-          owner_id: ownerId,
-          title: title.trim(),
-          category: category,
-          mood_tag: moodTag,
-          is_public: isPublic,
-          is_group: isGroup,
-        },
-      ])
-      .select()
-      .single();
-
-    if (plErr || !newPlaylist) {
-      console.error('Create playlist DB error:', plErr);
+    const res = await fetch('/api/playlists', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success || !json.playlist) {
+      console.error('createPlaylistWithTracks API error:', json.error);
       return null;
     }
-
-    if (tracks && tracks.length > 0) {
-      const trackPayloads = tracks.map((t, idx) => ({
-        playlist_id: newPlaylist.id,
-        itunes_track_id: String(t.id),
-        title: t.title,
-        artist: t.artist,
-        album_cover_url: t.albumCoverUrl || '',
-        preview_url: t.previewUrl || '',
-        track_order: idx + 1,
-      }));
-
-      const { error: trackErr } = await supabase
-        .from('mood_playlist_tracks')
-        .insert(trackPayloads);
-
-      if (trackErr) {
-        console.error('Insert tracks DB error:', trackErr);
-      }
-    }
-
-    const sectionType = isGroup ? 'group_room' : 'my_created';
-    await supabase.from('mood_user_saved_playlists').insert([
-      {
-        profile_id: ownerId,
-        playlist_id: newPlaylist.id,
-        section_type: sectionType,
-      },
-    ]);
-
-    if (isGroup) {
-      const inviteCode = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const { data: newGroup } = await supabase
-        .from('mood_groups')
-        .insert([
-          {
-            playlist_id: newPlaylist.id,
-            invite_code: inviteCode,
-            created_by: ownerId,
-          },
-        ])
-        .select()
-        .single();
-
-      if (newGroup) {
-        await supabase.from('mood_group_members').insert([
-          {
-            group_id: newGroup.id,
-            profile_id: ownerId,
-          },
-        ]);
-      }
-    }
-
-    return {
-      id: newPlaylist.id,
-      ownerId: newPlaylist.owner_id,
-      title: newPlaylist.title,
-      moodTag: newPlaylist.mood_tag as EmotionLabel,
-      category: newPlaylist.category || '일반',
-      isPublic: newPlaylist.is_public,
-      isGroup: newPlaylist.is_group,
-      sectionType: sectionType,
-      likeCount: 0,
-      savedCount: 0,
-      tracks: tracks,
-    };
+    return json.playlist;
   } catch (err) {
-    console.error('createPlaylistWithTracks exception:', err);
+    console.error('createPlaylistWithTracks network error:', err);
     return null;
   }
 }
 
 /**
- * 내 보관함 플레이리스트 목록 조회
+ * 내 보관함 플레이리스트 목록 조회 (브라우저 조회 전용)
  */
 export async function fetchUserSavedPlaylists(profileId: string): Promise<Playlist[]> {
   const { data: savedData, error: savedErr } = await supabase
@@ -371,187 +267,123 @@ export async function fetchUserSavedPlaylists(profileId: string): Promise<Playli
 }
 
 /**
- * 기존 플레이리스트에 단일 음원 추가
+ * 기존 플레이리스트에 단일 음원 추가 (서버 API 호출)
  */
 export async function addTrackToExistingPlaylist(
   playlistId: string,
   track: Track
 ): Promise<{ success: boolean; duplicate?: boolean }> {
   try {
-    const { data: duplicateCheck } = await supabase
-      .from('mood_playlist_tracks')
-      .select('id')
-      .eq('playlist_id', playlistId)
-      .eq('itunes_track_id', String(track.id))
-      .maybeSingle();
-
-    if (duplicateCheck) {
-      return { success: false, duplicate: true };
-    }
-
-    const { data: titleDuplicateCheck } = await supabase
-      .from('mood_playlist_tracks')
-      .select('id')
-      .eq('playlist_id', playlistId)
-      .eq('title', track.title)
-      .maybeSingle();
-
-    if (titleDuplicateCheck) {
-      return { success: false, duplicate: true };
-    }
-
-    const { data: existing } = await supabase
-      .from('mood_playlist_tracks')
-      .select('track_order')
-      .eq('playlist_id', playlistId)
-      .order('track_order', { ascending: false })
-      .limit(1);
-
-    const nextOrder = ((existing && existing[0]?.track_order) || 0) + 1;
-
-    const { error } = await supabase.from('mood_playlist_tracks').insert([
-      {
-        playlist_id: playlistId,
-        itunes_track_id: String(track.id),
-        title: track.title,
-        artist: track.artist,
-        album_cover_url: track.albumCoverUrl || '',
-        preview_url: track.previewUrl || '',
-        track_order: nextOrder,
-      },
-    ]);
-
-    if (error) {
-      console.error('addTrackToExistingPlaylist DB error:', error);
-      return { success: false };
+    const res = await fetch(`/api/playlists/${playlistId}/tracks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ track }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return { success: false, duplicate: !!json.duplicate };
     }
     return { success: true };
   } catch (err) {
-    console.error('addTrackToExistingPlaylist exception:', err);
+    console.error('addTrackToExistingPlaylist network error:', err);
     return { success: false };
   }
 }
 
 /**
- * 플레이리스트 공개/비공개 상태 토글 업데이트
+ * 플레이리스트 공개/비공개 상태 토글 업데이트 (서버 API 호출)
  */
-export async function updatePlaylistPublicStatus(playlistId: string, isPublic: boolean, ownerId?: string): Promise<boolean> {
-  let query = supabase
-    .from('mood_playlists')
-    .update({ is_public: isPublic })
-    .eq('id', playlistId);
-
-  if (ownerId) {
-    query = query.eq('owner_id', ownerId);
-  }
-
-  const { data, error } = await query.select('id');
-
-  if (error || !data || data.length === 0) {
-    if (error) console.error('updatePlaylistPublicStatus error:', error);
-    return false;
-  }
-  return true;
-}
-
-/**
- * 선택한 플레이리스트 일괄 삭제
- */
-export async function deletePlaylistsBatch(playlistIds: string[], profileId: string): Promise<boolean> {
-  if (!playlistIds || playlistIds.length === 0) return true;
-
+export async function updatePlaylistPublicStatus(playlistId: string, isPublic: boolean, _ownerId?: string): Promise<boolean> {
   try {
-    await supabase
-      .from('mood_user_saved_playlists')
-      .delete()
-      .eq('profile_id', profileId)
-      .in('playlist_id', playlistIds);
-
-    await supabase
-      .from('mood_playlists')
-      .delete()
-      .eq('owner_id', profileId)
-      .in('id', playlistIds);
-
-    return true;
+    const res = await fetch(`/api/playlists/${playlistId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ isPublic }),
+    });
+    const json = await res.json();
+    return res.ok && !!json.success;
   } catch (err) {
-    console.error('deletePlaylistsBatch error:', err);
+    console.error('updatePlaylistPublicStatus network error:', err);
     return false;
   }
 }
 
 /**
- * 플레이리스트 내 수록곡 트랙 삭제
+ * 선택한 플레이리스트 일괄 삭제 (서버 API 호출)
+ */
+export async function deletePlaylistsBatch(playlistIds: string[], _profileId?: string): Promise<boolean> {
+  if (!playlistIds || playlistIds.length === 0) return true;
+  try {
+    const res = await fetch('/api/playlists/batch-delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playlistIds }),
+    });
+    const json = await res.json();
+    return res.ok && !!json.success;
+  } catch (err) {
+    console.error('deletePlaylistsBatch network error:', err);
+    return false;
+  }
+}
+
+/**
+ * 플레이리스트 내 수록곡 트랙 삭제 (서버 API 호출)
  */
 export async function removeTracksFromPlaylist(
   playlistId: string,
   trackIds: (string | number)[],
-  ownerId?: string
+  _ownerId?: string
 ): Promise<boolean> {
   if (!playlistId || !trackIds || trackIds.length === 0) return true;
   try {
-    if (ownerId) {
-      const { data: pl } = await supabase
-        .from('mood_playlists')
-        .select('owner_id')
-        .eq('id', playlistId)
-        .maybeSingle();
-
-      if (pl && pl.owner_id !== ownerId) {
-        console.warn('removeTracksFromPlaylist owner mismatch');
-        return false;
-      }
-    }
-
-    const stringIds = trackIds.map((id) => String(id));
-    const { error } = await supabase
-      .from('mood_playlist_tracks')
-      .delete()
-      .eq('playlist_id', playlistId)
-      .in('itunes_track_id', stringIds);
-
-    if (error) {
-      console.error('removeTracksFromPlaylist error:', error);
-      return false;
-    }
-    return true;
+    const res = await fetch(`/api/playlists/${playlistId}/tracks`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trackIds }),
+    });
+    const json = await res.json();
+    return res.ok && !!json.success;
   } catch (err) {
-    console.error('removeTracksFromPlaylist exception:', err);
+    console.error('removeTracksFromPlaylist network error:', err);
     return false;
   }
 }
 
 /**
- * [소유자용] 플레이리스트 보관함 제목 변경 완료
+ * [소유자용] 플레이리스트 보관함 제목 변경 완료 (서버 API 호출)
  */
 export async function updatePlaylistTitleByOwner(
   playlistId: string,
-  ownerId: string,
+  _ownerId: string,
   newTitle: string
 ): Promise<boolean> {
-  const { error } = await supabase
-    .from('mood_playlists')
-    .update({
-      title: newTitle.trim(),
-      title_status: 'COMPLETED',
-      warning_sent_at: null,
-    })
-    .eq('id', playlistId)
-    .eq('owner_id', ownerId);
-
-  return !error;
+  try {
+    const res = await fetch(`/api/playlists/${playlistId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: newTitle }),
+    });
+    const json = await res.json();
+    return res.ok && !!json.success;
+  } catch (err) {
+    console.error('updatePlaylistTitleByOwner network error:', err);
+    return false;
+  }
 }
 
 /**
- * 모든 플레이리스트의 좋아요 카운트 및 하트 매핑 데이터 초기화
+ * 모든 플레이리스트의 좋아요 카운트 및 하트 매핑 데이터 초기화 (관리자 API 호출)
  */
 export async function resetAllPlaylistLikes(): Promise<boolean> {
   try {
-    await supabase.from('mood_playlist_likes').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-    await supabase.from('mood_playlists').update({ like_count: 0 }).neq('id', '00000000-0000-0000-0000-000000000000');
-    return true;
+    const res = await fetch('/api/admin/reset-likes', {
+      method: 'POST',
+    });
+    const json = await res.json();
+    return res.ok && !!json.success;
   } catch (err) {
-    console.error('resetAllPlaylistLikes error:', err);
+    console.error('resetAllPlaylistLikes network error:', err);
     return false;
   }
 }
