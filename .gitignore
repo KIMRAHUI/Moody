@@ -39,3 +39,9 @@ Claude outputs/
 *.pem
 .idea/
 .vscode/
+
+# 개인 얼굴 테스트 사진 (커밋 금지)
+test-faces/
+
+# 모델 비교 실험 노트·결과 (개인 테스트 사진 기반, 커밋 금지)
+experiments/
