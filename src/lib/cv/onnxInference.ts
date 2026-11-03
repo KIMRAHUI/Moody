@@ -17,12 +17,17 @@ export interface EmotionResult {
   energy: number;  // 0.0 (Calm) to 1.0 (Excited/Angry)
 }
 
-// EMA 스무딩 필터 가중치 (alpha = 0.35)
+// EMA 스무딩 가중치(alpha). 클수록 최근 프레임을 더 반영한다.
+// 0.35는 반응성과 안정성의 절충으로 경험적으로 정한 값이다(값을 바꿔 비교한 실험은 하지 않았다).
 const EMA_ALPHA = 0.35;
 let previousProbabilities: number[] | null = null;
 
 let ortModule: any = null;
 
+/**
+ * ONNX Runtime Web 객체를 얻는다. 이미 로드된 window.ort, npm import, /model/ort.min.js
+ * 스크립트 주입 순서로 시도한다. 환경에 따라 npm import가 실패할 수 있어 스크립트 경로를 둔다.
+ */
 async function getOrt(): Promise<any> {
   if (typeof window === 'undefined') return null;
   if ((window as any).ort?.InferenceSession) {
@@ -80,7 +85,8 @@ async function getOrt(): Promise<any> {
 }
 
 /**
- * Softmax 함수
+ * Softmax. 로짓을 입력받는 휴리스틱 경로에서만 쓴다. 최댓값을 빼서 exp 계산의 오버플로를 막는다.
+ * ONNX 모델은 그래프에 Softmax가 이미 포함돼 있어 이 함수를 거치면 안 된다.
  */
 function softmax(logits: number[]): number[] {
   const maxLogit = Math.max(...logits);
@@ -172,10 +178,16 @@ function finalizeEmotionResult(probs: number[]): EmotionResult {
   };
 }
 
+/** 로짓 입력용. Softmax를 적용한 뒤 EMA와 감정 계산을 한다(휴리스틱 경로 전용). */
 export function processRawLogits(logits: number[]): EmotionResult {
   return finalizeEmotionResult(softmax(logits));
 }
 
+/**
+ * 이미 확률인 입력용(ONNX 모델 출력, Jev 서버 응답). Softmax를 다시 적용하지 않는다.
+ * 이런 입력에 processRawLogits를 쓰면 이중 Softmax가 되어 분포가 평평해지고,
+ * 웃는 얼굴도 neutral이나 sad로 나오는 문제가 생긴다.
+ */
 export function processModelProbabilities(probs: number[]): EmotionResult {
   return finalizeEmotionResult(probs);
 }
@@ -184,16 +196,19 @@ export function resetEMA(): void {
   previousProbabilities = null;
 }
 
+// 파일명을 바꾸지 않고 모델을 교체하면 캐시(1일 + 7일 stale-while-revalidate) 때문에
+// 이전 모델이 계속 쓰일 수 있다. 모델을 교체할 때는 파일명을 함께 바꾼다.
 export const MODEL_URL = '/model/emotion_mobilenetv3_preprocessed.onnx';
 export const MODEL_INPUT_SIZE = 224;
 
+// 학습 때 사용한 ImageNet 정규화 값과 같아야 한다(학습: Normalize(ImageNet mean, std)).
 const NORM_MEAN = [0.485, 0.456, 0.406];
 const NORM_STD = [0.229, 0.224, 0.225];
 
 let sessionPromise: Promise<any> | null = null;
 
 /**
- * ONNX 세션을 최초 1회만 생성해 재사용한다(싱글턴 lazy-load).
+ * ONNX 세션을 처음 필요할 때 한 번만 생성하고 이후에는 재사용한다.
  */
 export async function loadEmotionModel(): Promise<any> {
   if (typeof window === 'undefined') return null;
@@ -203,6 +218,7 @@ export async function loadEmotionModel(): Promise<any> {
   }
 
   if (!sessionPromise) {
+    // 모델 로드가 끝나지 않는 경우를 대비한 25초 타임아웃.
     const timeoutPromise = new Promise<any>((_, reject) => {
       setTimeout(() => {
         reject(new Error('모델 로드 타임아웃(25초 초과) — 모델 파일/엔진 초기화 시간이 초과되었습니다.'));
@@ -211,10 +227,13 @@ export async function loadEmotionModel(): Promise<any> {
 
     const createSession = async () => {
       if (ort.env && ort.env.wasm) {
+        // 멀티스레드 WASM은 SharedArrayBuffer(COOP/COEP 헤더)가 필요한데 이 배포에는 헤더가 없어
+        // 단일 스레드로 고정한다. 설정하지 않으면 모델 로드가 끝나지 않는 문제가 있었다.
         ort.env.wasm.numThreads = 1;
         ort.env.wasm.wasmPaths = '/model/';
-        // ONNX Runtime의 locateFile/URL parsing (url.replace) 버그를 방지하기 위해
-        // WASM 바이너리를 브라우저 fetch로 먼저 직접 읽어서 wasmBinary로 직접 주입한다.
+        // locateFile/URL 파싱 문제를 피하기 위해 WASM 바이너리를 fetch로 직접 읽어 wasmBinary로 주입한다.
+        // 이때 로드된 런타임(JSEP 빌드)과 같은 빌드의 wasm을 써야 한다. 빌드가 어긋나면
+        // `no available backend found` 오류가 났다.
         if (!ort.env.wasm.wasmBinary) {
           try {
             let wasmRes = await fetch('/model/ort-wasm-simd-threaded.jsep.wasm');
@@ -265,6 +284,8 @@ export async function runEmotionModel(
   const ort = await getOrt();
   if (!ort) return [];
 
+  // RGBA(0~255, HWC)를 RGB(0~1, CHW)로 바꾸고 ImageNet 정규화를 적용한다.
+  // 학습 전처리(ToTensor + Normalize)와 같은 순서다.
   const { data, width, height } = imageData;
   const pixelCount = width * height;
   const floatData = new Float32Array(3 * pixelCount);
@@ -284,5 +305,6 @@ export async function runEmotionModel(
   const outputName = session.outputNames[0] || 'output';
   const outputTensor = results[outputName];
 
+  // 출력은 Softmax가 포함된 [1, 7] 확률이다.
   return Array.from(outputTensor.data as Float32Array);
 }
