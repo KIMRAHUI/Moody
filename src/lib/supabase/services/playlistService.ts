@@ -14,7 +14,7 @@ export async function fetchExplorePlaylists(
       `
       *,
       mood_profiles(nickname, avatar_url),
-      mood_playlist_tracks(*),
+      mood_playlist_tracks(*, mood_track_contributors(profile_id)),
       mood_groups(invite_code, mood_group_members(id))
     `
     )
@@ -66,13 +66,20 @@ export async function fetchExplorePlaylists(
       llmComment: row.llm_comment,
       titleStatus: row.title_status || 'COMPLETED',
       warningSentAt: row.warning_sent_at,
-      tracks: (row.mood_playlist_tracks || []).map((t: any) => ({
-        id: t.itunes_track_id,
-        title: t.title,
-        artist: t.artist,
-        albumCoverUrl: t.album_cover_url,
-        previewUrl: t.preview_url,
-      })),
+      tracks: (row.mood_playlist_tracks || []).map((t: any) => {
+        const contributor = Array.isArray(t.mood_track_contributors)
+          ? t.mood_track_contributors[0]
+          : t.mood_track_contributors;
+        return {
+          id: t.itunes_track_id,
+          playlistTrackId: t.id,
+          addedBy: contributor?.profile_id,
+          title: t.title,
+          artist: t.artist,
+          albumCoverUrl: t.album_cover_url,
+          previewUrl: t.preview_url,
+        };
+      }),
       createdAt: row.created_at,
     };
   });
@@ -161,7 +168,7 @@ export async function fetchUserSavedPlaylists(profileId: string): Promise<Playli
       mood_playlists(
         *,
         mood_profiles(nickname),
-        mood_playlist_tracks(*),
+        mood_playlist_tracks(*, mood_track_contributors(profile_id)),
         mood_groups(invite_code, mood_group_members(id))
       )
     `)
@@ -172,7 +179,7 @@ export async function fetchUserSavedPlaylists(profileId: string): Promise<Playli
     .select(`
       *,
       mood_profiles(nickname),
-      mood_playlist_tracks(*),
+      mood_playlist_tracks(*, mood_track_contributors(profile_id)),
       mood_groups(invite_code, mood_group_members(id))
     `)
     .eq('owner_id', profileId);
@@ -210,13 +217,20 @@ export async function fetchUserSavedPlaylists(profileId: string): Promise<Playli
           warningSentAt: pl.warning_sent_at,
           tracks: (pl.mood_playlist_tracks || [])
             .sort((a: any, b: any) => (a.track_order || 0) - (b.track_order || 0))
-            .map((t: any) => ({
-              id: t.itunes_track_id,
-              title: t.title,
-              artist: t.artist,
-              albumCoverUrl: t.album_cover_url,
-              previewUrl: t.preview_url,
-            })),
+            .map((t: any) => {
+              const contributor = Array.isArray(t.mood_track_contributors)
+                ? t.mood_track_contributors[0]
+                : t.mood_track_contributors;
+              return {
+                id: t.itunes_track_id,
+                playlistTrackId: t.id,
+                addedBy: contributor?.profile_id,
+                title: t.title,
+                artist: t.artist,
+                albumCoverUrl: t.album_cover_url,
+                previewUrl: t.preview_url,
+              };
+            }),
           createdAt: pl.created_at,
         });
       }
@@ -250,13 +264,20 @@ export async function fetchUserSavedPlaylists(profileId: string): Promise<Playli
           warningSentAt: pl.warning_sent_at,
           tracks: (pl.mood_playlist_tracks || [])
             .sort((a: any, b: any) => (a.track_order || 0) - (b.track_order || 0))
-            .map((t: any) => ({
-              id: t.itunes_track_id,
-              title: t.title,
-              artist: t.artist,
-              albumCoverUrl: t.album_cover_url,
-              previewUrl: t.preview_url,
-            })),
+            .map((t: any) => {
+              const contributor = Array.isArray(t.mood_track_contributors)
+                ? t.mood_track_contributors[0]
+                : t.mood_track_contributors;
+              return {
+                id: t.itunes_track_id,
+                playlistTrackId: t.id,
+                addedBy: contributor?.profile_id,
+                title: t.title,
+                artist: t.artist,
+                albumCoverUrl: t.album_cover_url,
+                previewUrl: t.preview_url,
+              };
+            }),
           createdAt: pl.created_at,
         });
       }

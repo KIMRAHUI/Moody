@@ -2,6 +2,8 @@ export type EmotionLabel = 'angry' | 'disgust' | 'fear' | 'happy' | 'neutral' | 
 
 export interface Track {
   id: string;
+  playlistTrackId?: string;
+  addedBy?: string;
   title: string;
   artist: string;
   albumCoverUrl: string;

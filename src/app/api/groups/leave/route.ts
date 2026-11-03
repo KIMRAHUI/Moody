@@ -35,38 +35,61 @@ export async function POST(request: NextRequest) {
       .eq('playlist_id', playlistId)
       .eq('profile_id', sessionProfileId);
 
-    // 내 수록곡 삭제 옵션
+    // 내 수록곡 삭제 옵션 (해당 방의 내 곡만 한정 삭제)
     if (deleteMyTracks) {
       try {
-        const { data: contribs } = await supabaseServer
-          .from('mood_track_contributors')
-          .select('playlist_track_id')
-          .eq('profile_id', sessionProfileId);
+        // 1. 해당 방(playlistId)에 속한 트랙 목록만 조회
+        const { data: roomTracks, error: roomTracksErr } = await supabaseServer
+          .from('mood_playlist_tracks')
+          .select('id')
+          .eq('playlist_id', playlistId);
 
-        if (contribs && contribs.length > 0) {
-          const trackIds = contribs.map((c: any) => c.playlist_track_id);
-          await supabaseServer
-            .from('mood_playlist_tracks')
-            .delete()
-            .in('id', trackIds);
+        if (roomTracksErr) {
+          console.warn('[api/groups/leave] fetch room tracks error:', roomTracksErr);
+        }
 
-          await supabaseServer
+        if (roomTracks && roomTracks.length > 0) {
+          const roomTrackIds = roomTracks.map((t: any) => t.id);
+
+          // 2. 해당 방의 트랙 중 내가 담은 곡(contributors)만 한정 조회
+          const { data: myContribs, error: myContribsErr } = await supabaseServer
             .from('mood_track_contributors')
-            .delete()
-            .eq('profile_id', sessionProfileId);
+            .select('id, playlist_track_id')
+            .eq('profile_id', sessionProfileId)
+            .in('playlist_track_id', roomTrackIds);
+
+          if (myContribsErr) {
+            console.warn('[api/groups/leave] fetch my contribs error:', myContribsErr);
+          }
+
+          if (myContribs && myContribs.length > 0) {
+            const myTrackIds = myContribs.map((c: any) => c.playlist_track_id);
+            const myContribIds = myContribs.map((c: any) => c.id);
+
+            // 3. 해당 트랙들의 contributors 레코드 정리
+            const { error: delContribErr } = await supabaseServer
+              .from('mood_track_contributors')
+              .delete()
+              .in('id', myContribIds);
+
+            if (delContribErr) {
+              console.warn('[api/groups/leave] delete contributors error:', delContribErr);
+            }
+
+            // 4. 해당 방의 내 트랙만 mood_playlist_tracks 에서 삭제 (다른 방 곡 절대 보호)
+            const { error: delTracksErr } = await supabaseServer
+              .from('mood_playlist_tracks')
+              .delete()
+              .eq('playlist_id', playlistId)
+              .in('id', myTrackIds);
+
+            if (delTracksErr) {
+              console.warn('[api/groups/leave] delete room tracks error:', delTracksErr);
+            }
+          }
         }
       } catch (err) {
-        console.warn('[api/groups/leave] track contributors cleanup skipped:', err);
-      }
-
-      try {
-        await supabaseServer
-          .from('mood_playlist_tracks')
-          .delete()
-          .eq('playlist_id', playlistId)
-          .eq('added_by', sessionProfileId);
-      } catch (err) {
-        console.warn('[api/groups/leave] added_by cleanup skipped:', err);
+        console.warn('[api/groups/leave] track cleanup exception:', err);
       }
     }
 

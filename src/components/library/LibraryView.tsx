@@ -1064,44 +1064,38 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </p>
             </div>
 
-            <div className="space-y-3 pt-2">
-              <p className="text-center text-xs font-semibold text-white/90">
-                {leaveTargetGroup.tracks &&
-                leaveTargetGroup.tracks.filter(
-                  (t) => (t as any).addedBy === currentUser?.id || (t as any).added_by === currentUser?.id
-                ).length > 0
-                  ? `내가 담은 곡 (${
-                      leaveTargetGroup.tracks.filter(
-                        (t) => (t as any).addedBy === currentUser?.id || (t as any).added_by === currentUser?.id
-                      ).length
-                    }곡)이 있어요. 어떻게 할까요?`
-                  : '정말로 그룹 룸에서 탈퇴하시겠습니까?'}
-              </p>
+            {(() => {
+              const myTracks = (leaveTargetGroup.tracks || []).filter(
+                (t) => t.addedBy === currentUser?.id
+              );
+              const hasMyTracks = myTracks.length > 0;
 
-              <button
-                onClick={() => handleConfirmLeaveGroup(false)}
-                className="w-full py-3.5 bg-[#1A1A1A] hover:bg-black font-extrabold rounded-2xl shadow-lg transition-all text-white text-sm cursor-pointer border border-white/20"
-              >
-                {leaveTargetGroup.tracks &&
-                leaveTargetGroup.tracks.filter(
-                  (t) => (t as any).addedBy === currentUser?.id || (t as any).added_by === currentUser?.id
-                ).length > 0
-                  ? '내 곡은 그대로 두고 나가기'
-                  : '그룹 룸 나가기'}
-              </button>
+              return (
+                <div className="space-y-3 pt-2">
+                  <p className="text-center text-xs font-semibold text-white/90">
+                    {hasMyTracks
+                      ? `내가 담은 곡 (${myTracks.length}곡)이 있어요. 어떻게 할까요?`
+                      : '정말로 그룹 룸에서 탈퇴하시겠습니까?'}
+                  </p>
 
-              {leaveTargetGroup.tracks &&
-                leaveTargetGroup.tracks.filter(
-                  (t) => (t as any).addedBy === currentUser?.id || (t as any).added_by === currentUser?.id
-                ).length > 0 && (
                   <button
-                    onClick={() => handleConfirmLeaveGroup(true)}
-                    className="w-full py-3.5 bg-red-600/80 hover:bg-red-700 font-extrabold rounded-2xl shadow-lg transition-all text-white text-sm cursor-pointer border border-red-400/40"
+                    onClick={() => handleConfirmLeaveGroup(false)}
+                    className="w-full py-3.5 bg-[#1A1A1A] hover:bg-black font-extrabold rounded-2xl shadow-lg transition-all text-white text-sm cursor-pointer border border-white/20"
                   >
-                    내 곡도 같이 빼고 나가기
+                    {hasMyTracks ? '내 곡은 그대로 두고 나가기' : '그룹 룸 나가기'}
                   </button>
-                )}
-            </div>
+
+                  {hasMyTracks && (
+                    <button
+                      onClick={() => handleConfirmLeaveGroup(true)}
+                      className="w-full py-3.5 bg-red-600/80 hover:bg-red-700 font-extrabold rounded-2xl shadow-lg transition-all text-white text-sm cursor-pointer border border-red-400/40"
+                    >
+                      내 곡도 같이 빼고 나가기
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

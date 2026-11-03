@@ -80,24 +80,45 @@ export async function POST(request: NextRequest, { params }: Params) {
 
     const nextOrder = ((existing && existing[0]?.track_order) || 0) + 1;
 
-    const { error } = await supabaseServer.from('mood_playlist_tracks').insert([
-      {
-        playlist_id: playlistId,
-        itunes_track_id: String(track.id),
-        title: track.title,
-        artist: track.artist,
-        album_cover_url: track.albumCoverUrl || '',
-        preview_url: track.previewUrl || '',
-        track_order: nextOrder,
-      },
-    ]);
+    const { data: insertedTrack, error } = await supabaseServer
+      .from('mood_playlist_tracks')
+      .insert([
+        {
+          playlist_id: playlistId,
+          itunes_track_id: String(track.id),
+          title: track.title,
+          artist: track.artist,
+          album_cover_url: track.albumCoverUrl || '',
+          preview_url: track.previewUrl || '',
+          track_order: nextOrder,
+        },
+      ])
+      .select('id')
+      .maybeSingle();
 
-    if (error) {
+    if (error || !insertedTrack) {
       console.error('[api/playlists/[id]/tracks] insert error:', error);
       return NextResponse.json({ success: false, error: '음원 추가 실패' }, { status: 500 });
     }
 
-    return NextResponse.json({ success: true });
+    // 누가 담았는지 mood_track_contributors 에 기록 (세션 프로필 ID 사용)
+    try {
+      const { error: contribError } = await supabaseServer
+        .from('mood_track_contributors')
+        .insert([
+          {
+            playlist_track_id: insertedTrack.id,
+            profile_id: sessionProfileId,
+          },
+        ]);
+      if (contribError) {
+        console.warn('[api/playlists/[id]/tracks] contributor insert error:', contribError);
+      }
+    } catch (cErr) {
+      console.warn('[api/playlists/[id]/tracks] contributor insert exception:', cErr);
+    }
+
+    return NextResponse.json({ success: true, trackId: insertedTrack.id });
   } catch (err: any) {
     console.error('[api/playlists/[id]/tracks] POST exception:', err);
     return NextResponse.json({ success: false, error: '서버 내부 오류' }, { status: 500 });

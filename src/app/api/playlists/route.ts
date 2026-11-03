@@ -57,12 +57,28 @@ export async function POST(request: NextRequest) {
         track_order: idx + 1,
       }));
 
-      const { error: trackErr } = await supabaseServer
+      const { data: insertedTracks, error: trackErr } = await supabaseServer
         .from('mood_playlist_tracks')
-        .insert(trackPayloads);
+        .insert(trackPayloads)
+        .select('id');
 
       if (trackErr) {
         console.error('[api/playlists] insert tracks error:', trackErr);
+      } else if (insertedTracks && insertedTracks.length > 0) {
+        try {
+          const contribPayloads = insertedTracks.map((t: { id: string }) => ({
+            playlist_track_id: t.id,
+            profile_id: sessionProfileId,
+          }));
+          const { error: contribErr } = await supabaseServer
+            .from('mood_track_contributors')
+            .insert(contribPayloads);
+          if (contribErr) {
+            console.warn('[api/playlists] insert track contributors error:', contribErr);
+          }
+        } catch (cErr) {
+          console.warn('[api/playlists] insert track contributors exception:', cErr);
+        }
       }
     }
 
