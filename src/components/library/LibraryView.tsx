@@ -1065,6 +1065,27 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </div>
 
             {(() => {
+              const isSoloMember =
+                typeof leaveTargetGroup.memberCount === 'number' &&
+                leaveTargetGroup.memberCount <= 1;
+
+              if (isSoloMember) {
+                return (
+                  <div className="space-y-3 pt-2">
+                    <p className="text-center text-xs font-semibold text-white/90">
+                      마지막 멤버예요. 나가면 이 그룹 룸과 담긴 곡이 모두 삭제됩니다.
+                    </p>
+
+                    <button
+                      onClick={() => handleConfirmLeaveGroup(false)}
+                      className="w-full py-3.5 bg-red-600/80 hover:bg-red-700 font-extrabold rounded-2xl shadow-lg transition-all text-white text-sm cursor-pointer border border-red-400/40"
+                    >
+                      방 삭제하고 나가기
+                    </button>
+                  </div>
+                );
+              }
+
               const myTracks = (leaveTargetGroup.tracks || []).filter(
                 (t) => t.addedBy === currentUser?.id
               );
