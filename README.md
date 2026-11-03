@@ -10,7 +10,7 @@ Moody는 카메라로 표정을 읽어 지금 기분에 맞는 음악을 틀어 
 | 항목 | 내용 |
 |---|---|
 | 배포 주소 | https://moody-blond-seven.vercel.app |
-| 형태 | 개인 프로젝트 (기획, 모델 학습, 프런트엔드, DB, 배포) |
+| 형태 | 개인 프로젝트 (기획, 모델 학습, 프론트엔드, DB, 배포) |
 | 기간 | 2026.08 – 2026.10 (이후 유지보수 중) |
 | 핵심 기술 | PyTorch, ONNX Runtime Web, MediaPipe FaceMesh, Next.js 14, Supabase, TypeSafe Jev (옵션) |
 | 이전 이름 | MoodTurntable. 개발 중 Moody로 변경했으며, W&B 프로젝트와 모델 폴더 이름에는 이전 이름이 남아 있습니다. |
