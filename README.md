@@ -376,7 +376,7 @@ Moody 모드를 붙이기 전에 "조명이 나쁠 때 정말 덜 흔들리는�
 | 모델 학습 | PyTorch, torchvision, Weights & Biases, Google Colab |
 | 모델 변환 | ONNX (opset 18), ONNX Runtime 양자화 도구 |
 | 브라우저 추론 | onnxruntime-web 1.29 (WASM), MediaPipe FaceMesh |
-| 프런트엔드 | Next.js 14 (App Router), React 18, TypeScript 5 |
+| 프론트엔드 | Next.js 14 (App Router), React 18, TypeScript 5 |
 | 스타일 | Tailwind CSS, Framer Motion, Lucide Icons |
 | 데이터 | Supabase (PostgreSQL, Realtime) |
 | 외부 API | iTunes Search API, Kakao·Naver OAuth, TypeSafe Jev (Moody 모드, 이미지 기반 감정 판단) |
