@@ -26,10 +26,11 @@ interface UseWebcamEmotionOptions {
   engine?: EmotionEngine;
 }
 
-// ── TypeSafe Jev 옵션 엔진 설정 (실험 근거: experiments/2026-10-16-jev-vs-local.md) ──
+// ── TypeSafe Jev 옵션 엔진 설정 (실험 근거: README의 "비교 실험: Beta vs Moody") ──
 // Jev는 이미지 한 변이 280px 미만이면 거절하고, 저해상도에선 확신도가 떨어져서 320px로 보낸다.
 const JEV_INPUT_SIZE = 320;
-// 응답이 약 200ms라 지연은 문제없지만, 비용/호출 제한(서버 분당 40회)을 고려해 1.5초 간격.
+// 응답 시간(로컬 테스트 약 200ms, 배포 환경 약 460ms)은 문제가 되지 않지만,
+// 비용과 호출 제한(서버 분당 40회)을 고려해 1.5초 간격으로 보낸다.
 const JEV_INTERVAL_MS = 1500;
 const JEV_CLIENT_TIMEOUT_MS = 6000;
 // 연속 2회 실패하면 30초 동안 로컬 모델로 폴백했다가 다시 시도한다.
@@ -105,7 +106,7 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
   const pendingHintRef = useRef<{ hint: FramingHint; since: number }>({ hint: 'ok', since: 0 });
 
   /**
-   * 웹캠 스트림 켜기 (전면 'user' / 후면 'environment' 지원)
+   * 카메라 스트림 켜기 (전면 'user' / 후면 'environment' 지원)
    */
   const startWebcam = useCallback(async (targetFacingMode?: 'user' | 'environment') => {
     const modeToUse = targetFacingMode || facingMode;
@@ -210,7 +211,7 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
   }, []);
 
   /**
-   * 웹캠 스트림 끄기
+   * 카메라 스트림 끄기
    */
   const stopWebcam = useCallback(() => {
     if (animationFrameRef.current) {
@@ -251,8 +252,8 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
   }, [facingMode, isWebcamActive, startWebcam]);
 
   /**
-   * 새 분석 결과를 반영하고, 감정이 2프레임 연속 안정적으로 감지되면
-   * 상위 컴포넌트로 즉시 알려준다. 휴리스틱/모델 두 분석 경로가 공통으로 사용한다.
+   * 새 분석 결과를 반영하고, 같은 감정이 3회 연속 감지되면 상위 컴포넌트로 알린다.
+   * 휴리스틱, 로컬 모델, Jev 세 분석 경로가 공통으로 사용한다.
    */
   const applyEmotionResult = useCallback(
     (result: EmotionResult) => {
@@ -276,10 +277,10 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
    * FaceMesh로 얼굴 위치를 갱신한다(약 700ms 간격, 비동기). 로컬/Jev 두 엔진이 공유한다.
    */
   const updateFaceBounds = useCallback((video: HTMLVideoElement) => {
-    // [중요] 화면 정중앙을 고정 비율로 자르는 방식은 앉은 위치/카메라 거리가
-    // 바뀔 때마다 얼굴이 크롭 밖으로 밀리거나 옷/배경이 너무 많이 섞여 예측이
-    // 계속 흔들렸다. 그래서 FaceMesh로 약 700ms 간격으로 실제 얼굴 위치를 찾아
-    // 그 위치 기준으로 정사각형 크롭을 계산한다.
+    // [중요] 화면 중앙을 고정 비율로 자르는 방식은 앉은 위치나 카메라 거리가
+    // 바뀔 때 얼굴이 크롭 밖으로 벗어나거나 옷과 배경이 많이 섞여 예측이 계속
+    // 흔들렸다. 그래서 FaceMesh로 약 700ms 간격으로 실제 얼굴 위치를 찾고,
+    // 그 위치를 기준으로 정사각형 크롭을 계산한다.
     const now = Date.now();
     if (
       faceMeshRef.current &&
@@ -290,8 +291,8 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
       faceDetectInFlightRef.current = true;
       detectFaceBounds(faceMeshRef.current, video)
         .then((bounds) => {
-          // 이번 프레임에서 얼굴을 못 찾았어도 바로 폴백하지 않고 마지막으로
-          // 찾은 위치를 유지한다(순간적으로 고개를 돌리는 정도로 크롭이 확 튀지 않게).
+          // 이번에 얼굴을 찾지 못해도 바로 고정 비율 크롭으로 바꾸지 않고, 마지막으로
+          // 찾은 위치를 유지한다(고개를 잠깐 돌려도 크롭이 크게 바뀌지 않도록).
           if (bounds) {
             lastFaceBoundsRef.current = bounds;
             lastFaceFoundAtRef.current = Date.now();
@@ -307,8 +308,8 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
    * 현재 프레임에서 모델 입력용 정사각형 크롭 영역을 계산한다. 로컬/Jev 공용.
    */
   const computeFaceCrop = useCallback((video: HTMLVideoElement): FaceCrop => {
-    // 웹캠 원본 프레임을 그대로 정사각형에 욱여넣으면 얼굴이 눌린 비율로 들어가면서
-    // 모델 예측이 크게 틀어진다. 반드시 정사각형으로 먼저 잘라낸 뒤 리사이즈한다.
+    // 카메라 원본 프레임을 비율 그대로 정사각형에 맞춰 늘리거나 줄이면 얼굴이
+    // 찌그러져 모델 예측이 크게 틀어진다. 먼저 정사각형으로 잘라낸 뒤 리사이즈한다.
     const vw = video.videoWidth || 640;
     const vh = video.videoHeight || 480;
     const fullCropSize = Math.min(vw, vh);
@@ -325,12 +326,12 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
       const faceCyPx = (faceTopPx + faceBottomPx) / 2;
       const faceWidthPx = faceRightPx - faceLeftPx;
       const faceHeightPx = faceBottomPx - faceTopPx;
-      // [중요] 코랩 학습 코드(moodV2.ipynb)를 직접 열어 실제 전처리를 확인해보니,
-      // 학습에 쓴 FER-2013 데이터셋 사진은 애초에 "얼굴만 꽉 차게" 이미 잘려있는
-      // 상태로 Resize((224,224))만 적용됐다 — 즉 모델은 얼굴 주변 여백이 거의 없는
-      // 이미지로 학습됐다. 랜드마크 윤곽이 이마 위/턱 아래를 살짝 덜 포함하는 경향은
-      // 있지만, 예전 1.6배는 그 보정치고는 너무 커서 학습 데이터보다 배경/옷/어깨가
-      // 훨씬 많이 섞여 들어갔다. 학습 데이터 분포에 더 가깝게 맞추기 위해 축소.
+      // [중요] Colab 학습 코드(moodV2.ipynb)의 전처리를 직접 확인한 결과, 학습에 쓴
+      // FER-2013 이미지는 이미 얼굴만 꽉 차게 잘려 있고 Resize((224,224))만 적용된다.
+      // 즉 모델은 얼굴 주변 여백이 거의 없는 이미지로 학습됐다. 랜드마크 경계 상자는
+      // 이마 위와 턱 아래를 조금 덜 포함하는 경향이 있어 약간의 여백은 필요하지만,
+      // 처음 사용한 1.6배는 배경과 옷, 어깨가 학습 데이터보다 훨씬 많이 섞였다.
+      // 학습 데이터의 분포에 가깝게 맞추기 위해 1.25배로 줄였다.
       const rawSize = Math.max(faceWidthPx, faceHeightPx) * 1.25;
       const clampedSize = Math.min(rawSize, fullCropSize);
       let boxSx = faceCxPx - clampedSize / 2;
@@ -346,8 +347,8 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
         fromFace: true,
       };
     }
-    // 폴백: 사용자가 보내준 실제 모델 입력 이미지로 검증했던 고정 비율 크롭
-    // (좌측 26.8%, 상단 8.9% 지점부터 가로/세로 52%만).
+    // 대체 경로: 얼굴 위치를 아직 찾지 못했을 때 쓰는 고정 비율 크롭.
+    // 실제 모델 입력 이미지로 확인한 값이다(좌측 26.8%, 상단 8.9% 지점부터 가로·세로 52%).
     return {
       sx: fullSx + fullCropSize * 0.268,
       sy: fullSy + fullCropSize * 0.089,
@@ -358,7 +359,7 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
   }, []);
 
   /**
-   * 크롭 상태로 뷰파인더 안내 문구를 갱신한다. 같은 상태가 1초 이상 이어질 때만 바꾼다.
+   * 크롭 상태에 따라 뷰파인더 안내 문구를 갱신한다. 같은 상태가 1초 이상 이어질 때만 바꾼다.
    */
   const updateFramingHint = useCallback((crop: FaceCrop) => {
     const now = Date.now();
@@ -404,9 +405,9 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
         ctx.drawImage(video, crop.sx, crop.sy, crop.size, crop.size, 0, 0, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE);
         const imageData = ctx.getImageData(0, 0, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE);
 
-        // 이 ONNX 모델은 그래프 안에 Softmax가 이미 포함돼 있어 출력이 이미 확률이다.
-        // processRawLogits(softmax 재적용)를 쓰면 이중 softmax로 확신도가 뭉개져서
-        // 웃고 있어도 neutral/sad로 잘못 나오는 문제가 생기므로 반드시 이 함수를 써야 한다.
+        // 이 ONNX 모델은 그래프 안에 Softmax가 이미 포함돼 있어 출력이 곧 확률이다.
+        // processRawLogits(Softmax 재적용)를 쓰면 이중 Softmax로 분포가 평평해져서
+        // 웃고 있어도 neutral이나 sad로 나오는 문제가 생긴다. 반드시 이 경로를 쓴다.
         const modelProbs = await runEmotionModel(session, imageData);
         // 추론 도중 Jev로 전환됐다면 이 결과는 버린다(두 모델 분포를 같은 EMA에 섞지 않기 위해).
         if (activeEngineRef.current === 'jev') return;
@@ -511,8 +512,8 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
   );
 
   /**
-   * 모델이 아직 준비되지 않았을 때 사용하는 랜드마크 밝기 기반 경량 휴리스틱 추론
-   * (Edge AI Feature Detection) — 기존 방식 그대로 유지.
+   * 모델이 아직 준비되지 않았을 때 쓰는 대체 분석. 얼굴 영역의 밝기 분포와 프레임
+   * 간 변화량만 보는 단순한 휴리스틱이며, 학습된 모델에 비해 정확도가 낮다.
    */
   const runHeuristicAnalysis = useCallback(
     (video: HTMLVideoElement) => {
@@ -610,10 +611,10 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
       const smileRatio = rawMouthRatio + 0.15;
 
       // Logits order: ['angry', 'disgust', 'fear', 'happy', 'neutral', 'sad', 'surprise']
-      const angryLogit = 0.1 + (frownRatio < -0.04 ? 1.4 : 0); // 인상 쓰면 미간 좁혀짐 -> 분노 1.5
-      const disgustLogit = 0.05 + asymmetry * 0.3;              // 고개 까딱 오작동 제거
+      const angryLogit = 0.1 + (frownRatio < -0.04 ? 1.4 : 0); // 미간이 어두워지면(찌푸리면) 가산
+      const disgustLogit = 0.05 + asymmetry * 0.3;              // 좌우 밝기 차이 반영(고개를 살짝 기울인 경우의 오탐을 줄이도록 가중치를 낮춤)
       const fearLogit = 0.1 + (avgBrightness < 35 ? 0.9 : 0);
-      const happyLogit = 0.2 + (smileRatio > 0.05 ? 1.4 : 0);  // 웃어서 입/볼 들려야만 행복함
+      const happyLogit = 0.2 + (smileRatio > 0.05 ? 1.4 : 0);  // 입 주변이 밝아질 때(웃을 때)만 가산
       const neutralLogit = 0.85 - (motionScore > 3.0 || smileRatio > 0.05 || frownRatio < -0.04 ? 0.6 : 0);
       const sadLogit = 0.1 + (smileRatio < -0.15 ? 1.1 : 0);
       const surpriseLogit = 0.1 + (motionScore > 5.0 ? 1.3 : 0) + (smileRatio > 0.12 ? 0.8 : 0);
@@ -635,8 +636,8 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
   );
 
   /**
-   * 비디오 프레임 분석 루프. 실제 ONNX 모델이 준비되면(약 300ms 간격으로) 모델 추론을
-   * 우선 사용하고, 모델이 아직 로드 중이거나 실패했다면 휴리스틱 분석으로 폴백한다.
+   * 비디오 프레임 분석 루프. ONNX 모델이 준비되면 약 300ms 간격으로 모델 추론을 쓰고,
+   * 모델이 아직 로드 중이거나 로드에 실패했다면 휴리스틱 분석으로 대체한다.
    */
   const analyzeFrame = useCallback(() => {
     const video = videoRef.current;
@@ -667,7 +668,8 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
       }
 
       if (nextActive === 'jev' || modelReady) {
-        // 얼굴 위치 갱신과 거리 안내는 엔진과 무관하게 매 프레임 처리한다(추론 주기와 분리).
+        // 얼굴 위치 갱신과 거리 안내는 엔진과 무관하게 호출한다(추론 주기와 분리).
+        // 얼굴 탐지는 updateFaceBounds 안에서 약 700ms 간격으로 제한된다.
         updateFaceBounds(video);
         updateFramingHint(computeFaceCrop(video));
       }
@@ -684,7 +686,8 @@ export function useWebcamEmotion(options: UseWebcamEmotionOptions = {}) {
         }
       } else if (modelReady) {
         const now = performance.now();
-        // MobileNetV3 wasm 추론은 매 프레임(60fps) 돌리기엔 무거우므로 약 300ms 간격으로 제한.
+        // 표정은 프레임 단위로 바뀌지 않고, FaceMesh와 화면 렌더링도 같은 CPU를 쓰므로
+        // 추론은 약 300ms 간격으로 제한한다(간격 값을 바꿔 비교한 실험은 하지 않았다).
         if (!isInferencingRef.current && now - lastInferenceTimeRef.current > 300) {
           lastInferenceTimeRef.current = now;
           isInferencingRef.current = true;
