@@ -3,18 +3,10 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { getLocalSession } from '@/lib/auth/providers';
-import { fetchGroupByInviteCode } from '@/lib/supabase/services';
+import { fetchGroupByInviteCode, joinGroupByInviteCode, GroupInviteInfo } from '@/lib/supabase/services';
 import { SocialAuthModal } from '@/components/auth/SocialAuthModal';
 import ReportModal from '@/components/common/ReportModal';
-import { Users, Music, ShieldCheck, ArrowRight, Siren } from 'lucide-react';
-
-interface GroupInfo {
-  playlistId: string;
-  title: string;
-  ownerNickname: string;
-  trackCount: number;
-  memberCount: number;
-}
+import { Users, Music, ShieldCheck, ArrowRight, Siren, CheckCircle2 } from 'lucide-react';
 
 export default function GroupInvitePage() {
   const params = useParams();
@@ -22,9 +14,11 @@ export default function GroupInvitePage() {
   const rawCode = params?.code;
   const code = Array.isArray(rawCode) ? rawCode[0] : rawCode || '';
 
-  const [groupInfo, setGroupInfo] = useState<GroupInfo | null>(null);
+  const [groupInfo, setGroupInfo] = useState<GroupInviteInfo | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isNotFound, setIsNotFound] = useState(false);
+  const [isJoining, setIsJoining] = useState(false);
+  const [joinNotice, setJoinNotice] = useState<string | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
   const [reportNotice, setReportNotice] = useState<string | null>(null);
@@ -46,15 +40,55 @@ export default function GroupInvitePage() {
     });
   }, [code]);
 
-  const handleJoinConfirm = () => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('mood_pending_invite_code', code);
-    }
-    const localUser = getLocalSession();
-    if (localUser?.id) {
+  const currentUser = getLocalSession();
+  const isOwner = !!(currentUser?.id && groupInfo?.ownerId && currentUser.id === groupInfo.ownerId);
+
+  const handleJoinConfirm = async () => {
+    setJoinNotice(null);
+
+    if (isOwner) {
+      // 본인이 만든 그룹이면 초대 대기 없이 바로 홈의 그룹 탭으로 이동
       router.replace('/');
-    } else {
+      return;
+    }
+
+    const localUser = getLocalSession();
+    if (!localUser?.id) {
+      // 비로그인 상태면 로그인 완료 후 홈에서 처리되도록 localStorage에 저장
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('mood_pending_invite_code', code);
+      }
       setShowAuthModal(true);
+      return;
+    }
+
+    // 로그인된 상태이면 즉시 참여 시도
+    setIsJoining(true);
+    try {
+      const result = await joinGroupByInviteCode(code, localUser.id);
+      if (result.success) {
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem('mood_pending_invite_code');
+        }
+        router.replace('/');
+      } else if (result.code === 'group_full') {
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem('mood_pending_invite_code');
+        }
+        setJoinNotice('그룹 룸 인원이 가득 찼어요');
+      } else if (result.code === 'already_member' || result.code === 'own_group') {
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem('mood_pending_invite_code');
+        }
+        router.replace('/');
+      } else {
+        setJoinNotice(result.error || '그룹 룸 참여 처리 중 오류가 발생했습니다.');
+      }
+    } catch (e: any) {
+      console.error('Join group from landing error:', e);
+      setJoinNotice('그룹 룸 참여 처리 중 오류가 발생했습니다.');
+    } finally {
+      setIsJoining(false);
     }
   };
 
@@ -64,8 +98,6 @@ export default function GroupInvitePage() {
     }
     router.replace('/');
   };
-
-  const currentUser = getLocalSession();
 
   return (
     <main className="min-h-screen relative flex items-center justify-center text-white font-sans overflow-hidden px-4 sm:px-6 select-none">
@@ -105,24 +137,47 @@ export default function GroupInvitePage() {
           <div className="space-y-4">
             {/* Header Icon */}
             <div className="relative w-12 h-12 rounded-2xl bg-white/15 border border-white/30 text-white flex items-center justify-center mx-auto shadow-md">
-              <Users className="w-6 h-6 animate-pulse" />
+              {isOwner ? (
+                <CheckCircle2 className="w-6 h-6 text-emerald-300" />
+              ) : (
+                <Users className="w-6 h-6 animate-pulse" />
+              )}
             </div>
 
             <div>
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-white/20 text-white border border-white/30 mb-1.5 shadow-xs">
-                <ShieldCheck className="w-3 h-3 text-teal-300" />
-                <span>안전한 그룹 룸 초대</span>
-              </span>
-              <h1 className="text-base font-black text-white tracking-tight drop-shadow">
-                그룹 룸에 초대되었어요!
-              </h1>
+              {isOwner ? (
+                <>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 mb-1.5 shadow-xs">
+                    <CheckCircle2 className="w-3 h-3 text-emerald-300" />
+                    <span>내가 만든 그룹 룸</span>
+                  </span>
+                  <h1 className="text-base font-black text-white tracking-tight drop-shadow">
+                    회원님이 방장인 그룹 룸이에요!
+                  </h1>
+                  <p className="text-[11px] text-white/70 mt-1">
+                    본인의 그룹 룸 초대 링크입니다. 다른 친구들에게 공유해 보세요.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-white/20 text-white border border-white/30 mb-1.5 shadow-xs">
+                    <ShieldCheck className="w-3 h-3 text-teal-300" />
+                    <span>안전한 그룹 룸 초대</span>
+                  </span>
+                  <h1 className="text-base font-black text-white tracking-tight drop-shadow">
+                    그룹 룸에 초대되었어요!
+                  </h1>
+                </>
+              )}
             </div>
 
             {/* Group Details Card */}
             <div className="p-3.5 rounded-2xl bg-white/10 border border-white/25 text-left space-y-2 relative">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-white/70">방장 (DJ)</span>
-                <span className="text-xs font-black text-white">{groupInfo?.ownerNickname}</span>
+                <span className="text-xs font-black text-white">
+                  {groupInfo?.ownerNickname} {isOwner && '(나)'}
+                </span>
               </div>
               <div className="flex items-center justify-between border-t border-white/15 pt-2">
                 <span className="text-[11px] font-bold text-white/70">그룹 룸 제목</span>
@@ -144,6 +199,13 @@ export default function GroupInvitePage() {
               </div>
             </div>
 
+            {/* 알림 메시지 (정원 초과 등) */}
+            {joinNotice && (
+              <div className="p-3 rounded-2xl border border-amber-300/40 bg-amber-500/25 text-xs font-bold text-amber-100 shadow-md animate-fade-in">
+                {joinNotice}
+              </div>
+            )}
+
             {reportNotice && (
               <div className="p-2.5 rounded-xl border border-teal-400/40 bg-teal-500/20 text-xs font-bold text-teal-200">
                 {reportNotice}
@@ -152,28 +214,41 @@ export default function GroupInvitePage() {
 
             {/* Action Buttons */}
             <div className="pt-2 flex flex-col gap-2">
-              <button
-                onClick={handleJoinConfirm}
-                className="w-full py-3.5 text-xs font-black text-white bg-white/25 hover:bg-white/35 rounded-2xl border border-white/40 shadow-lg backdrop-blur-xl active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2"
-              >
-                <span>그룹 룸 참여하기</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              {isOwner ? (
+                <button
+                  onClick={handleJoinConfirm}
+                  className="w-full py-3.5 text-xs font-black text-white bg-emerald-500/30 hover:bg-emerald-500/40 rounded-2xl border border-emerald-400/50 shadow-lg backdrop-blur-xl active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <span>내 그룹 룸으로 이동</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  onClick={handleJoinConfirm}
+                  disabled={isJoining}
+                  className="w-full py-3.5 text-xs font-black text-white bg-white/25 hover:bg-white/35 disabled:opacity-50 rounded-2xl border border-white/40 shadow-lg backdrop-blur-xl active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <span>{isJoining ? '참여 확인 중...' : '그룹 룸 참여하기'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              )}
 
               <div className="flex gap-2">
-                <button
-                  onClick={() => {
-                    if (!currentUser) {
-                      setShowAuthModal(true);
-                      return;
-                    }
-                    setShowReportModal(true);
-                  }}
-                  className="flex-1 py-2.5 text-xs font-bold text-red-200 bg-red-500/20 hover:bg-red-500/35 rounded-2xl border border-red-400/40 transition-colors cursor-pointer active:scale-95 flex items-center justify-center gap-1"
-                >
-                  <Siren className="w-3.5 h-3.5 text-red-300" />
-                  <span>신고하기</span>
-                </button>
+                {!isOwner && (
+                  <button
+                    onClick={() => {
+                      if (!currentUser) {
+                        setShowAuthModal(true);
+                        return;
+                      }
+                      setShowReportModal(true);
+                    }}
+                    className="flex-1 py-2.5 text-xs font-bold text-red-200 bg-red-500/20 hover:bg-red-500/35 rounded-2xl border border-red-400/40 transition-colors cursor-pointer active:scale-95 flex items-center justify-center gap-1"
+                  >
+                    <Siren className="w-3.5 h-3.5 text-red-300" />
+                    <span>신고하기</span>
+                  </button>
+                )}
                 <button
                   onClick={handleCancel}
                   className="flex-1 py-2.5 text-xs font-bold text-white bg-white/15 hover:bg-white/25 rounded-2xl border border-white/30 transition-colors cursor-pointer active:scale-95"
@@ -188,7 +263,7 @@ export default function GroupInvitePage() {
 
       <SocialAuthModal isOpen={showAuthModal} onClose={() => setShowAuthModal(false)} />
 
-      {groupInfo && (
+      {groupInfo && !isOwner && (
         <ReportModal
           isOpen={showReportModal}
           onClose={() => setShowReportModal(false)}

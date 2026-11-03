@@ -157,7 +157,7 @@ export default function HomePage() {
     setIsJoiningGroupByInput(true);
     try {
       const result = await joinGroupByInviteCode(rawCode, currentUser.id);
-      if (result) {
+      if (result.success) {
         setGlobalNoticeModal({
           title: '그룹 룸 참여 완료',
           description: `${result.title ? `"${result.title}" ` : ''}그룹 룸에 참여했어요!`,
@@ -168,8 +168,37 @@ export default function HomePage() {
           (pl: any) => pl?.isGroup === true || pl?.is_group === true
         );
         setGroupPlaylists(groupOnly);
+        setActiveTab('group');
+      } else if (result.code === 'own_group') {
+        setGlobalNoticeModal({
+          title: '내 그룹 룸 안내',
+          description: '내가 만든 그룹 룸이에요. 그룹 룸 목록에서 바로 확인하실 수 있어요!',
+        });
+        setInviteCodeInput('');
+        setActiveTab('group');
+      } else if (result.code === 'already_member') {
+        setGlobalNoticeModal({
+          title: '참여 중인 그룹 룸',
+          description: '이미 참여 중인 그룹 룸이에요! 그룹 룸 탭에서 확인해 보세요.',
+        });
+        setInviteCodeInput('');
+        setActiveTab('group');
+      } else if (result.code === 'group_full') {
+        setGlobalNoticeModal({
+          title: '참여 불가',
+          description: '그룹 룸 인원이 가득 찼어요',
+        });
+        setInviteCodeInput('');
+      } else if (result.code === 'not_found' || result.code === 'invalid_code') {
+        setGlobalNoticeModal({
+          title: '참여 실패',
+          description: '유효하지 않거나 존재하지 않는 초대 코드/링크입니다.',
+        });
       } else {
-        setGlobalNoticeModal({ title: '참여 실패', description: '유효하지 않거나 존재하지 않는 초대 코드/링크입니다.' });
+        setGlobalNoticeModal({
+          title: '참여 실패',
+          description: result.error || '그룹 룸 참여 처리 중 오류가 발생했습니다.',
+        });
       }
     } catch (err) {
       console.error('Join group error:', err);
@@ -312,14 +341,38 @@ export default function HomePage() {
 
     try {
       const result = await joinGroupByInviteCode(pendingCode, userId);
-      if (result) {
+      if (result.success) {
         setGlobalNoticeModal({
           title: '그룹 룸 참여 완료',
           description: `${result.title ? `"${result.title}" ` : ''}그룹 룸에 참여했어요!`,
         });
+        const playlists = await fetchUserSavedPlaylists(userId);
+        const groupOnly = (playlists || []).filter(
+          (pl: any) => pl?.isGroup === true || pl?.is_group === true
+        );
+        setGroupPlaylists(groupOnly);
         setActiveTab('group');
-      } else {
+      } else if (result.code === 'own_group') {
+        setGlobalNoticeModal({
+          title: '내 그룹 룸 안내',
+          description: '내가 만든 그룹 룸이에요. 그룹 룸 목록에서 바로 확인하실 수 있어요!',
+        });
+        setActiveTab('group');
+      } else if (result.code === 'already_member') {
+        setGlobalNoticeModal({
+          title: '참여 중인 그룹 룸',
+          description: '이미 참여 중인 그룹 룸이에요!',
+        });
+        setActiveTab('group');
+      } else if (result.code === 'group_full') {
+        setGlobalNoticeModal({
+          title: '참여 불가',
+          description: '그룹 룸 인원이 가득 찼어요',
+        });
+      } else if (result.code === 'not_found' || result.code === 'invalid_code') {
         setGlobalNoticeModal({ title: '참여 실패', description: '유효하지 않거나 만료된 초대 링크예요.' });
+      } else {
+        setGlobalNoticeModal({ title: '참여 실패', description: result.error || '유효하지 않거나 만료된 초대 링크예요.' });
       }
     } catch (e) {
       console.error('Process pending group invite error:', e);

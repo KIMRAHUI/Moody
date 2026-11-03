@@ -41,12 +41,29 @@ export async function getOrCreateGroupInviteCode(
   }
 }
 
+export interface GroupInviteInfo {
+  playlistId: string;
+  title: string;
+  ownerNickname: string;
+  trackCount: number;
+  memberCount: number;
+  ownerId?: string | null;
+}
+
+export interface JoinGroupResult {
+  success: boolean;
+  code?: 'own_group' | 'already_member' | 'group_full' | 'not_found' | 'invalid_code' | 'unauthorized' | string;
+  playlistId?: string;
+  title?: string;
+  error?: string;
+}
+
 /**
  * 초대 코드로 그룹 정보 사전 조회 (브라우저 조회 전용)
  */
 export async function fetchGroupByInviteCode(
   inviteCode: string
-): Promise<{ playlistId: string; title: string; ownerNickname: string; trackCount: number; memberCount: number } | null> {
+): Promise<GroupInviteInfo | null> {
   if (!inviteCode) return null;
   const rawCode = inviteCode.trim();
 
@@ -92,6 +109,7 @@ export async function fetchGroupByInviteCode(
       ownerNickname,
       trackCount,
       memberCount: Math.max(memberCount, 1),
+      ownerId: playlist.owner_id,
     };
   }
 
@@ -134,46 +152,11 @@ export async function fetchGroupByInviteCode(
       ownerNickname,
       trackCount,
       memberCount: Math.max(Array.isArray(group.mood_group_members) ? group.mood_group_members.length : 1, 1),
+      ownerId: pl?.owner_id,
     };
   }
 
-  const { data: fallbackPl } = await supabase
-    .from('mood_playlists')
-    .select('id, title, owner_id')
-    .eq('is_group', true)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (fallbackPl) {
-    let ownerNickname = '방장';
-    if (fallbackPl.owner_id) {
-      const { data: profile } = await supabase
-        .from('mood_profiles')
-        .select('nickname')
-        .eq('id', fallbackPl.owner_id)
-        .maybeSingle();
-      if (profile?.nickname) ownerNickname = profile.nickname;
-    }
-
-    let trackCount = 0;
-    try {
-      const { count } = await supabase
-        .from('mood_playlist_tracks')
-        .select('id', { count: 'exact', head: true })
-        .eq('playlist_id', fallbackPl.id);
-      trackCount = count || 0;
-    } catch (e) {}
-
-    return {
-      playlistId: fallbackPl.id,
-      title: fallbackPl.title,
-      ownerNickname,
-      trackCount,
-      memberCount: 1,
-    };
-  }
-
+  // 일치하는 그룹이 없으면 무작위/최근 생성 그룹으로 fallback하지 않고 null을 반환
   return null;
 }
 
@@ -183,25 +166,34 @@ export async function fetchGroupByInviteCode(
 export async function joinGroupByInviteCode(
   inviteCode: string,
   _profileId?: string
-): Promise<{ playlistId: string; title: string } | null> {
+): Promise<JoinGroupResult> {
   try {
     const res = await fetch('/api/groups/join', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ inviteCode }),
     });
-    const json = await res.json();
+    const json = await res.json().catch(() => ({}));
     if (!res.ok || !json.success) {
-      console.error('joinGroupByInviteCode API error:', json.error);
-      return null;
+      console.warn('joinGroupByInviteCode error:', json.code, json.error);
+      return {
+        success: false,
+        code: json.code || (res.status === 401 ? 'unauthorized' : res.status === 404 ? 'not_found' : 'error'),
+        error: json.error || '그룹 룸 참여에 실패했습니다.',
+      };
     }
     return {
+      success: true,
       playlistId: json.playlistId,
       title: json.title,
     };
-  } catch (err) {
+  } catch (err: any) {
     console.error('joinGroupByInviteCode network error:', err);
-    return null;
+    return {
+      success: false,
+      code: 'network_error',
+      error: err?.message || '네트워크 오류가 발생했습니다.',
+    };
   }
 }
 
